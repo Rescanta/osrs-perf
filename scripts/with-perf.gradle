@@ -1,0 +1,31 @@
+// Clean performance-recording run of doommetrics: ./gradlew -I <here>/with-perf.gradle run
+// Compared with the plain `run` task:
+//   - no --debug: doommetrics and the larva tracker still log at DEBUG (PerfMain), the rest at INFO
+//   - assertions only in the two classes that refuse to start without them
+//   - the same 2 GB heap as the normal launcher
+//   - with the plugins from ../plugins
+def here = buildscript.sourceFile.parentFile
+
+gradle.rootProject { project ->
+	if (project.name != 'doommetrics')
+	{
+		return
+	}
+
+	project.afterEvaluate {
+		project.sourceSets.test.java.srcDir(here)
+		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws'].each {
+			project.sourceSets.test.java.srcDir(new File(here, "../plugins/$it"))
+		}
+		project.dependencies {
+			testCompileOnly 'org.projectlombok:lombok:1.18.30'
+			testAnnotationProcessor 'org.projectlombok:lombok:1.18.30'
+		}
+		project.tasks.named('run') {
+			mainClass = 'com.rescanta.perf.PerfMain'
+			jvmArgs = ['-Xmx2G', '-ea:net.runelite.client.RuneLite',
+				'-ea:net.runelite.client.externalplugins.ExternalPluginManager']
+			args = ['--developer-mode']
+		}
+	}
+}
