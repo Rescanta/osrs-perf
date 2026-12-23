@@ -5,14 +5,15 @@ import com.github.ldavid432.cleanchat.CleanChatChannelsConfig;
 import static com.github.ldavid432.cleanchat.CleanChatChannelsConfig.DEFAULT_CUSTOM_CHANNEL_NAME;
 import com.github.ldavid432.cleanchat.util.CleanChatUtil;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.CURRENT_CLAN_REPLACER;
+import static com.github.ldavid432.cleanchat.util.CleanChatUtil.pattern;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.sanitizeChannelName;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.wrapWithChannelNameRegex;
 import java.awt.Color;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 import lombok.AllArgsConstructor;
 import lombok.Value;
@@ -54,7 +55,6 @@ public enum ChatChannel
 		CleanChatChannelsConfig::groupIronChannelColor
 	);
 
-	// TODO: Cache the compiled regex for each name
 	public List<String> getNames(ChannelNameManager channelNameManager)
 	{
 		return getNames.apply(channelNameManager);
@@ -120,12 +120,20 @@ public enum ChatChannel
 		{
 			return null;
 		}
+		return channelNameManager.getChannelMatches()
+			.computeIfAbsent(channel, c -> Optional.ofNullable(searchChannelMatch(c, channelNameManager)))
+			.orElse(null);
+	}
+
+	@Nullable
+	private static ChannelMatch searchChannelMatch(String channel, ChannelNameManager channelNameManager)
+	{
+		String widgetChannelName = sanitizeChannelName(channel);
 		for (ChatChannel chatChannel : ChatChannel.values())
 		{
-			String widgetChannelName = sanitizeChannelName(channel);
 			String matchedChannelName = chatChannel.getNames(channelNameManager).stream()
 				.map(CleanChatUtil::sanitizeChannelName)
-				.filter(name -> Pattern.compile(wrapWithChannelNameRegex(name)).matcher(widgetChannelName).find())
+				.filter(name -> pattern(wrapWithChannelNameRegex(name)).matcher(widgetChannelName).find())
 				.findFirst()
 				.orElse(null);
 

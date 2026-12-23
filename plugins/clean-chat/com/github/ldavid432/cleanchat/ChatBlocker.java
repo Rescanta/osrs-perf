@@ -29,7 +29,6 @@ package com.github.ldavid432.cleanchat;
 import com.github.ldavid432.cleanchat.data.ChatBlock;
 import com.github.ldavid432.cleanchat.data.ChatChannel;
 import com.github.ldavid432.cleanchat.data.ChatTab;
-import java.util.stream.Stream;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -78,7 +77,7 @@ public class ChatBlocker
 
 		ChatTab selectedChatTab = ChatTab.of(client.getVarcIntValue(VarClientID.CHAT_VIEW));
 
-		boolean blockChat = Stream.of(ChatBlock.values()).anyMatch(block -> block.appliesTo(config, message));
+		boolean blockChat = ChatBlock.anyAppliesTo(config, message);
 
 		if (!blockChat && !message.isEmpty())
 		{

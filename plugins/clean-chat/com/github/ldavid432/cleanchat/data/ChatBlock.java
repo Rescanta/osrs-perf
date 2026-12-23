@@ -2,7 +2,12 @@ package com.github.ldavid432.cleanchat.data;
 
 import com.github.ldavid432.cleanchat.CleanChatChannelsConfig;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.CLAN_INSTRUCTION_MESSAGE;
+import com.github.ldavid432.cleanchat.util.CleanChatUtil;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.AllArgsConstructor;
 import net.runelite.client.util.Text;
 
@@ -68,6 +73,24 @@ public enum ChatBlock
 	public boolean appliesTo(CleanChatChannelsConfig config, String message)
 	{
 		return isEnabled(config) && Text.removeTags(message).contains(this.message);
+	}
+
+	// Nearly every message matches none, so look at the config for the rest only
+	private static final Map<String, List<ChatBlock>> MATCHES = CleanChatUtil.lruMap(2048);
+
+	/**
+	 * Whether any enabled block applies to the message
+	 */
+	public static boolean anyAppliesTo(CleanChatChannelsConfig config, String message)
+	{
+		List<ChatBlock> matches = MATCHES.get(message);
+		if (matches == null)
+		{
+			String text = Text.removeTags(message);
+			matches = Arrays.stream(values()).filter(block -> text.contains(block.message)).collect(Collectors.toList());
+			MATCHES.put(message, matches);
+		}
+		return matches.stream().anyMatch(block -> block.isEnabled(config));
 	}
 
 	private final Function<CleanChatChannelsConfig, Boolean> isEnabled;

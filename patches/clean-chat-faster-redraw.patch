@@ -1,0 +1,336 @@
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/ChannelNameManager.java b/src/main/java/com/github/ldavid432/cleanchat/ChannelNameManager.java
+index 46950bc..c414187 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/ChannelNameManager.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/ChannelNameManager.java
+@@ -1,6 +1,7 @@
+ package com.github.ldavid432.cleanchat;
+ 
+ import static com.github.ldavid432.cleanchat.CleanChatChannelsConfig.DEFAULT_CUSTOM_CHANNEL_NAME;
++import com.github.ldavid432.cleanchat.data.ChatChannel;
+ import com.github.ldavid432.cleanchat.util.CleanChatUtil;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.MAX_CHANNEL_LIST_SIZE;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.sanitizeUsername;
+@@ -9,6 +10,7 @@ import java.util.Arrays;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Objects;
++import java.util.Optional;
+ import java.util.stream.Collectors;
+ import javax.annotation.Nullable;
+ import javax.inject.Inject;
+@@ -56,6 +58,10 @@ public class ChannelNameManager
+ 	@Getter
+ 	private final List<String> groupIronNames = new ArrayList<>();
+ 
++	// Channel match per channel text, for the names above. Clear it when they change
++	@Getter
++	private final Map<String, Optional<ChatChannel.ChannelMatch>> channelMatches = CleanChatUtil.lruMap(2048);
++
+ 	@Getter
+ 	private String shortClanName = DEFAULT_CUSTOM_CHANNEL_NAME;
+ 	@Getter
+@@ -126,6 +132,7 @@ public class ChannelNameManager
+ 		groupIronNames.clear();
+ 		guestClanNames.clear();
+ 		friendsChatNames.clear();
++		channelMatches.clear();
+ 		playerName = null;
+ 	}
+ 
+@@ -181,6 +188,7 @@ public class ChannelNameManager
+ 		}
+ 
+ 		nameList.add(name);
++		channelMatches.clear();
+ 	}
+ 
+ 	@Subscribe
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/ChatBlocker.java b/src/main/java/com/github/ldavid432/cleanchat/ChatBlocker.java
+index dbf9461..1b71947 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/ChatBlocker.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/ChatBlocker.java
+@@ -29,7 +29,6 @@ package com.github.ldavid432.cleanchat;
+ import com.github.ldavid432.cleanchat.data.ChatBlock;
+ import com.github.ldavid432.cleanchat.data.ChatChannel;
+ import com.github.ldavid432.cleanchat.data.ChatTab;
+-import java.util.stream.Stream;
+ import javax.inject.Inject;
+ import javax.inject.Singleton;
+ import lombok.extern.slf4j.Slf4j;
+@@ -78,7 +77,7 @@ public class ChatBlocker
+ 
+ 		ChatTab selectedChatTab = ChatTab.of(client.getVarcIntValue(VarClientID.CHAT_VIEW));
+ 
+-		boolean blockChat = Stream.of(ChatBlock.values()).anyMatch(block -> block.appliesTo(config, message));
++		boolean blockChat = ChatBlock.anyAppliesTo(config, message);
+ 
+ 		if (!blockChat && !message.isEmpty())
+ 		{
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/ChatWidgetGroup.java b/src/main/java/com/github/ldavid432/cleanchat/ChatWidgetGroup.java
+index ca775de..7066d1f 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/ChatWidgetGroup.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/ChatWidgetGroup.java
+@@ -253,7 +253,7 @@ public class ChatWidgetGroup
+ 		int removedWidth = currentWidth - newWidth;
+ 
+ 		String originalWidgetText = widget.getText();
+-		String newText = widget.getText().replaceFirst(originalTextRegex, replacementText);
++		String newText = pattern(originalTextRegex).matcher(originalWidgetText).replaceFirst(replacementText);
+ 		if (newText.equals(originalWidgetText))
+ 		{
+ 			return originalWidgetText;
+@@ -292,7 +292,7 @@ public class ChatWidgetGroup
+ 
+ 	public void replacePrivateChatName(ChannelNameManager channelNameManager, Client client)
+ 	{
+-		Matcher matcher = Pattern.compile(privateFullNameChatRegex("To")).matcher(name.getText());
++		Matcher matcher = pattern(privateFullNameChatRegex("To")).matcher(name.getText());
+ 		if (matcher.matches())
+ 		{
+ 			if (channelNameManager.getPlayerName() != null)
+@@ -305,7 +305,7 @@ public class ChatWidgetGroup
+ 		}
+ 		else
+ 		{
+-			matcher = Pattern.compile(privateFullNameChatRegex("From")).matcher(name.getText());
++			matcher = pattern(privateFullNameChatRegex("From")).matcher(name.getText());
+ 			if (matcher.matches())
+ 			{
+ 				replaceText(matcher.group(0),
+@@ -460,7 +460,7 @@ public class ChatWidgetGroup
+ 		{
+ 			String icons = hiddenIcons.stream().flatMap(i -> i.getIconIds().stream().map(Object::toString)).collect(Collectors.joining("|"));
+ 			Widget widget = channelType == ChatChannel.FRIENDS_CHAT && channel != null ? channel : name;
+-			Matcher matcher = Pattern.compile(".*" + imgTagRegex(icons) + ".*").matcher(widget.getText());
++			Matcher matcher = pattern(".*" + imgTagRegex(icons) + ".*").matcher(widget.getText());
+ 			if (matcher.matches() && matcher.groupCount() >= 1)
+ 			{
+ 				replaceText(
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/data/ChatBlock.java b/src/main/java/com/github/ldavid432/cleanchat/data/ChatBlock.java
+index 67ebc45..6205f23 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/data/ChatBlock.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/data/ChatBlock.java
+@@ -2,7 +2,12 @@ package com.github.ldavid432.cleanchat.data;
+ 
+ import com.github.ldavid432.cleanchat.CleanChatChannelsConfig;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.CLAN_INSTRUCTION_MESSAGE;
++import com.github.ldavid432.cleanchat.util.CleanChatUtil;
++import java.util.Arrays;
++import java.util.List;
++import java.util.Map;
+ import java.util.function.Function;
++import java.util.stream.Collectors;
+ import lombok.AllArgsConstructor;
+ import net.runelite.client.util.Text;
+ 
+@@ -70,6 +75,24 @@ public enum ChatBlock
+ 		return isEnabled(config) && Text.removeTags(message).contains(this.message);
+ 	}
+ 
++	// Nearly every message matches none, so look at the config for the rest only
++	private static final Map<String, List<ChatBlock>> MATCHES = CleanChatUtil.lruMap(2048);
++
++	/**
++	 * Whether any enabled block applies to the message
++	 */
++	public static boolean anyAppliesTo(CleanChatChannelsConfig config, String message)
++	{
++		List<ChatBlock> matches = MATCHES.get(message);
++		if (matches == null)
++		{
++			String text = Text.removeTags(message);
++			matches = Arrays.stream(values()).filter(block -> text.contains(block.message)).collect(Collectors.toList());
++			MATCHES.put(message, matches);
++		}
++		return matches.stream().anyMatch(block -> block.isEnabled(config));
++	}
++
+ 	private final Function<CleanChatChannelsConfig, Boolean> isEnabled;
+ 	private final String message;
+ }
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/data/ChatChannel.java b/src/main/java/com/github/ldavid432/cleanchat/data/ChatChannel.java
+index 391a069..e157e35 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/data/ChatChannel.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/data/ChatChannel.java
+@@ -5,14 +5,15 @@ import com.github.ldavid432.cleanchat.CleanChatChannelsConfig;
+ import static com.github.ldavid432.cleanchat.CleanChatChannelsConfig.DEFAULT_CUSTOM_CHANNEL_NAME;
+ import com.github.ldavid432.cleanchat.util.CleanChatUtil;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.CURRENT_CLAN_REPLACER;
++import static com.github.ldavid432.cleanchat.util.CleanChatUtil.pattern;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.sanitizeChannelName;
+ import static com.github.ldavid432.cleanchat.util.CleanChatUtil.wrapWithChannelNameRegex;
+ import java.awt.Color;
+ import java.util.List;
+ import java.util.Objects;
++import java.util.Optional;
+ import java.util.function.BiFunction;
+ import java.util.function.Function;
+-import java.util.regex.Pattern;
+ import javax.annotation.Nullable;
+ import lombok.AllArgsConstructor;
+ import lombok.Value;
+@@ -54,7 +55,6 @@ public enum ChatChannel
+ 		CleanChatChannelsConfig::groupIronChannelColor
+ 	);
+ 
+-	// TODO: Cache the compiled regex for each name
+ 	public List<String> getNames(ChannelNameManager channelNameManager)
+ 	{
+ 		return getNames.apply(channelNameManager);
+@@ -120,12 +120,20 @@ public enum ChatChannel
+ 		{
+ 			return null;
+ 		}
++		return channelNameManager.getChannelMatches()
++			.computeIfAbsent(channel, c -> Optional.ofNullable(searchChannelMatch(c, channelNameManager)))
++			.orElse(null);
++	}
++
++	@Nullable
++	private static ChannelMatch searchChannelMatch(String channel, ChannelNameManager channelNameManager)
++	{
++		String widgetChannelName = sanitizeChannelName(channel);
+ 		for (ChatChannel chatChannel : ChatChannel.values())
+ 		{
+-			String widgetChannelName = sanitizeChannelName(channel);
+ 			String matchedChannelName = chatChannel.getNames(channelNameManager).stream()
+ 				.map(CleanChatUtil::sanitizeChannelName)
+-				.filter(name -> Pattern.compile(wrapWithChannelNameRegex(name)).matcher(widgetChannelName).find())
++				.filter(name -> pattern(wrapWithChannelNameRegex(name)).matcher(widgetChannelName).find())
+ 				.findFirst()
+ 				.orElse(null);
+ 
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/util/CleanChatUtil.java b/src/main/java/com/github/ldavid432/cleanchat/util/CleanChatUtil.java
+index 49e8444..51fec43 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/util/CleanChatUtil.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/util/CleanChatUtil.java
+@@ -1,6 +1,8 @@
+ package com.github.ldavid432.cleanchat.util;
+ 
++import java.util.Collections;
+ import java.util.Iterator;
++import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.regex.Pattern;
+@@ -24,6 +26,43 @@ public class CleanChatUtil
+ 	private static final Pattern TAG_REGEXP = Pattern.compile("<(?!img=\\d+>)([^>]*)>");
+ 	public static final String CURRENT_CLAN_REPLACER = "$$";
+ 
++	// The chatbox is rebuilt often (every weapon switch, every message), mostly from the same messages.
++	// Sizes are well above the messages the game keeps. Macros expand to color tags, which have no width,
++	// so a text keeps its length.
++	private static final Map<String, Pattern> PATTERNS = lruMap(1024);
++	private static final Map<String, Integer> TEXT_LENGTHS = lruMap(4096);
++	private static final Map<String, Integer> LINE_COUNTS = lruMap(2048);
++
++	/**
++	 * A map that forgets its least recently used entry when it grows beyond maxSize.
++	 * Synchronized, as config changes and plugin start/stop come from the Swing thread.
++	 */
++	public static <K, V> Map<K, V> lruMap(int maxSize)
++	{
++		return Collections.synchronizedMap(new LinkedHashMap<K, V>(16, 0.75f, true)
++		{
++			@Override
++			protected boolean removeEldestEntry(Map.Entry<K, V> eldest)
++			{
++				return size() > maxSize;
++			}
++		});
++	}
++
++	/**
++	 * Pattern.compile, remembering the most recent patterns
++	 */
++	public static Pattern pattern(String regex)
++	{
++		Pattern pattern = PATTERNS.get(regex);
++		if (pattern == null)
++		{
++			pattern = Pattern.compile(regex);
++			PATTERNS.put(regex, pattern);
++		}
++		return pattern;
++	}
++
+ 	/**
+ 	 * Remove all formatting tags. img tags are kept.
+ 	 * <p>
+@@ -56,6 +95,17 @@ public class CleanChatUtil
+ 		Map.entry('\n', 0));
+ 
+ 	public static int getTextLength(String text, Client client)
++	{
++		Integer length = TEXT_LENGTHS.get(text);
++		if (length == null)
++		{
++			length = measureText(text, client);
++			TEXT_LENGTHS.put(text, length);
++		}
++		return length;
++	}
++
++	private static int measureText(String text, Client client)
+ 	{
+ 		return cleanString(text, client)
+ 			.chars()
+@@ -83,6 +133,18 @@ public class CleanChatUtil
+ 
+ 	// Mimics 'paraheight' cs2 instruction
+ 	public static int getTextLineCount(String text, int width, int indentSpaces, Client client)
++	{
++		String key = width + "," + indentSpaces + "," + text;
++		Integer lineCount = LINE_COUNTS.get(key);
++		if (lineCount == null)
++		{
++			lineCount = countTextLines(text, width, indentSpaces, client);
++			LINE_COUNTS.put(key, lineCount);
++		}
++		return lineCount;
++	}
++
++	private static int countTextLines(String text, int width, int indentSpaces, Client client)
+ 	{
+ 		// Positive lookahead ?= makes it so that the delimiter is included in the split strings
+ 		Iterator<String> iterator = List.of(text.split("(?=<br>|[ \u00A0\n]|<n>)")).iterator();
+@@ -94,7 +156,7 @@ public class CleanChatUtil
+ 		{
+ 			String next = iterator.next();
+ 
+-			int currentWidth = getTextLength(currentLine.toString(), client);
++			int currentWidth = measureText(currentLine.toString(), client);
+ 
+ 			if (currentWidth < width)
+ 			{
+diff --git a/src/main/java/com/github/ldavid432/cleanchat/util/FormatterExtractor.java b/src/main/java/com/github/ldavid432/cleanchat/util/FormatterExtractor.java
+index 879d889..5b828db 100644
+--- a/src/main/java/com/github/ldavid432/cleanchat/util/FormatterExtractor.java
++++ b/src/main/java/com/github/ldavid432/cleanchat/util/FormatterExtractor.java
+@@ -13,6 +13,8 @@ import lombok.extern.slf4j.Slf4j;
+ @Slf4j
+ public class FormatterExtractor {
+ 
++	private static final Pattern COLOR_TAG_REGEXP = Pattern.compile("<col=[0-9a-fA-F]{6,8}>|</col>");
++
+ 	/**
+ 	 * Represents a segment of the formatted output and its source format token
+ 	 */
+@@ -119,7 +121,7 @@ public class FormatterExtractor {
+ 
+ 		String regex = formatToRegexFromSegments(template.segments, template.formattedOutput);
+ 
+-		Pattern pattern = Pattern.compile("^" + regex);
++		Pattern pattern = CleanChatUtil.pattern("^" + regex);
+ 		Matcher matcher = pattern.matcher(cleanedText);
+ 
+ 		if (matcher.find())
+@@ -205,7 +207,7 @@ public class FormatterExtractor {
+ 	private static String removeColorTags(String text)
+ 	{
+ 		// Pattern to match <col=XXXXXX> and </col> tags
+-		return text.replaceAll("<col=[0-9a-fA-F]{6,8}>|</col>", "");
++		return COLOR_TAG_REGEXP.matcher(text).replaceAll("");
+ 	}
+ 
+ 	/**

@@ -1,6 +1,7 @@
 package com.github.ldavid432.cleanchat;
 
 import static com.github.ldavid432.cleanchat.CleanChatChannelsConfig.DEFAULT_CUSTOM_CHANNEL_NAME;
+import com.github.ldavid432.cleanchat.data.ChatChannel;
 import com.github.ldavid432.cleanchat.util.CleanChatUtil;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.MAX_CHANNEL_LIST_SIZE;
 import static com.github.ldavid432.cleanchat.util.CleanChatUtil.sanitizeUsername;
@@ -9,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -55,6 +57,10 @@ public class ChannelNameManager
 	private final List<String> friendsChatNames = new ArrayList<>();
 	@Getter
 	private final List<String> groupIronNames = new ArrayList<>();
+
+	// Channel match per channel text, for the names above. Clear it when they change
+	@Getter
+	private final Map<String, Optional<ChatChannel.ChannelMatch>> channelMatches = CleanChatUtil.lruMap(2048);
 
 	@Getter
 	private String shortClanName = DEFAULT_CUSTOM_CHANNEL_NAME;
@@ -126,6 +132,7 @@ public class ChannelNameManager
 		groupIronNames.clear();
 		guestClanNames.clear();
 		friendsChatNames.clear();
+		channelMatches.clear();
 		playerName = null;
 	}
 
@@ -181,6 +188,7 @@ public class ChannelNameManager
 		}
 
 		nameList.add(name);
+		channelMatches.clear();
 	}
 
 	@Subscribe

@@ -13,6 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class FormatterExtractor {
 
+	private static final Pattern COLOR_TAG_REGEXP = Pattern.compile("<col=[0-9a-fA-F]{6,8}>|</col>");
+
 	/**
 	 * Represents a segment of the formatted output and its source format token
 	 */
@@ -119,7 +121,7 @@ public class FormatterExtractor {
 
 		String regex = formatToRegexFromSegments(template.segments, template.formattedOutput);
 
-		Pattern pattern = Pattern.compile("^" + regex);
+		Pattern pattern = CleanChatUtil.pattern("^" + regex);
 		Matcher matcher = pattern.matcher(cleanedText);
 
 		if (matcher.find())
@@ -205,7 +207,7 @@ public class FormatterExtractor {
 	private static String removeColorTags(String text)
 	{
 		// Pattern to match <col=XXXXXX> and </col> tags
-		return text.replaceAll("<col=[0-9a-fA-F]{6,8}>|</col>", "");
+		return COLOR_TAG_REGEXP.matcher(text).replaceAll("");
 	}
 
 	/**

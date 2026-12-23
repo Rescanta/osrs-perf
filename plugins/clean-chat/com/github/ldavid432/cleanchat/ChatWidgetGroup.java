@@ -253,7 +253,7 @@ public class ChatWidgetGroup
 		int removedWidth = currentWidth - newWidth;
 
 		String originalWidgetText = widget.getText();
-		String newText = widget.getText().replaceFirst(originalTextRegex, replacementText);
+		String newText = pattern(originalTextRegex).matcher(originalWidgetText).replaceFirst(replacementText);
 		if (newText.equals(originalWidgetText))
 		{
 			return originalWidgetText;
@@ -292,7 +292,7 @@ public class ChatWidgetGroup
 
 	public void replacePrivateChatName(ChannelNameManager channelNameManager, Client client)
 	{
-		Matcher matcher = Pattern.compile(privateFullNameChatRegex("To")).matcher(name.getText());
+		Matcher matcher = pattern(privateFullNameChatRegex("To")).matcher(name.getText());
 		if (matcher.matches())
 		{
 			if (channelNameManager.getPlayerName() != null)
@@ -305,7 +305,7 @@ public class ChatWidgetGroup
 		}
 		else
 		{
-			matcher = Pattern.compile(privateFullNameChatRegex("From")).matcher(name.getText());
+			matcher = pattern(privateFullNameChatRegex("From")).matcher(name.getText());
 			if (matcher.matches())
 			{
 				replaceText(matcher.group(0),
@@ -460,7 +460,7 @@ public class ChatWidgetGroup
 		{
 			String icons = hiddenIcons.stream().flatMap(i -> i.getIconIds().stream().map(Object::toString)).collect(Collectors.joining("|"));
 			Widget widget = channelType == ChatChannel.FRIENDS_CHAT && channel != null ? channel : name;
-			Matcher matcher = Pattern.compile(".*" + imgTagRegex(icons) + ".*").matcher(widget.getText());
+			Matcher matcher = pattern(".*" + imgTagRegex(icons) + ".*").matcher(widget.getText());
 			if (matcher.matches() && matcher.groupCount() >= 1)
 			{
 				replaceText(

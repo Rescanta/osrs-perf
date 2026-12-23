@@ -1,6 +1,8 @@
 package com.github.ldavid432.cleanchat.util;
 
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -23,6 +25,43 @@ public class CleanChatUtil
 	private static final Pattern IMG_TAG_REGEXP = Pattern.compile("<img=[^>]*>");
 	private static final Pattern TAG_REGEXP = Pattern.compile("<(?!img=\\d+>)([^>]*)>");
 	public static final String CURRENT_CLAN_REPLACER = "$$";
+
+	// The chatbox is rebuilt often (every weapon switch, every message), mostly from the same messages.
+	// Sizes are well above the messages the game keeps. Macros expand to color tags, which have no width,
+	// so a text keeps its length.
+	private static final Map<String, Pattern> PATTERNS = lruMap(1024);
+	private static final Map<String, Integer> TEXT_LENGTHS = lruMap(4096);
+	private static final Map<String, Integer> LINE_COUNTS = lruMap(2048);
+
+	/**
+	 * A map that forgets its least recently used entry when it grows beyond maxSize.
+	 * Synchronized, as config changes and plugin start/stop come from the Swing thread.
+	 */
+	public static <K, V> Map<K, V> lruMap(int maxSize)
+	{
+		return Collections.synchronizedMap(new LinkedHashMap<K, V>(16, 0.75f, true)
+		{
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<K, V> eldest)
+			{
+				return size() > maxSize;
+			}
+		});
+	}
+
+	/**
+	 * Pattern.compile, remembering the most recent patterns
+	 */
+	public static Pattern pattern(String regex)
+	{
+		Pattern pattern = PATTERNS.get(regex);
+		if (pattern == null)
+		{
+			pattern = Pattern.compile(regex);
+			PATTERNS.put(regex, pattern);
+		}
+		return pattern;
+	}
 
 	/**
 	 * Remove all formatting tags. img tags are kept.
@@ -57,6 +96,17 @@ public class CleanChatUtil
 
 	public static int getTextLength(String text, Client client)
 	{
+		Integer length = TEXT_LENGTHS.get(text);
+		if (length == null)
+		{
+			length = measureText(text, client);
+			TEXT_LENGTHS.put(text, length);
+		}
+		return length;
+	}
+
+	private static int measureText(String text, Client client)
+	{
 		return cleanString(text, client)
 			.chars()
 			.mapToObj(ch -> (char) ch)
@@ -84,6 +134,18 @@ public class CleanChatUtil
 	// Mimics 'paraheight' cs2 instruction
 	public static int getTextLineCount(String text, int width, int indentSpaces, Client client)
 	{
+		String key = width + "," + indentSpaces + "," + text;
+		Integer lineCount = LINE_COUNTS.get(key);
+		if (lineCount == null)
+		{
+			lineCount = countTextLines(text, width, indentSpaces, client);
+			LINE_COUNTS.put(key, lineCount);
+		}
+		return lineCount;
+	}
+
+	private static int countTextLines(String text, int width, int indentSpaces, Client client)
+	{
 		// Positive lookahead ?= makes it so that the delimiter is included in the split strings
 		Iterator<String> iterator = List.of(text.split("(?=<br>|[ \u00A0\n]|<n>)")).iterator();
 
@@ -94,7 +156,7 @@ public class CleanChatUtil
 		{
 			String next = iterator.next();
 
-			int currentWidth = getTextLength(currentLine.toString(), client);
+			int currentWidth = measureText(currentLine.toString(), client);
 
 			if (currentWidth < width)
 			{
