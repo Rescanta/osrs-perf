@@ -47,6 +47,9 @@ final class ItemMarks extends Takeover
 	private final List<Row> rows = new ArrayList<>();
 	private final Map<LocalPoint, Integer> lines = new HashMap<>();
 	private boolean stale = true, held;
+	private ItemHighlightMode highlightMode = ItemHighlightMode.BOTH;
+	private DespawnTimerMode timerMode = DespawnTimerMode.OFF;
+	private boolean highlightTiles, textOutline;
 
 	/** One name, or only a tile. */
 	private static final class Row
@@ -116,12 +119,16 @@ final class ItemMarks extends Takeover
 
 	private boolean round()
 	{
-		return config.groundItemTimers() == DespawnTimerMode.PIE;
+		return timerMode == DespawnTimerMode.PIE;
 	}
 
 	@Override
 	void settings()
 	{
+		highlightMode = config.itemHighlightMode();
+		timerMode = config.groundItemTimers();
+		highlightTiles = config.highlightTiles();
+		textOutline = config.textOutline();
 		stale = true;
 	}
 
@@ -220,11 +227,10 @@ final class ItemMarks extends Takeover
 		{
 			return;
 		}
-		final ItemHighlightMode mode = config.itemHighlightMode();
-		final boolean tiles = config.highlightTiles(),
-			names = !held && !round() && mode != ItemHighlightMode.MENU && mode != ItemHighlightMode.NONE && !(boolean) get(hideAll, plugin);
-		final Letters.Behind behind = config.textOutline() ? Letters.Behind.THIN_OUTLINE : Letters.Behind.SHADOW;
-		final DespawnTimerMode timer = config.groundItemTimers();
+		final boolean tiles = highlightTiles,
+			names = !held && !round() && highlightMode != ItemHighlightMode.MENU && highlightMode != ItemHighlightMode.NONE && !(boolean) get(hideAll, plugin);
+		final Letters.Behind behind = textOutline ? Letters.Behind.THIN_OUTLINE : Letters.Behind.SHADOW;
+		final DespawnTimerMode timer = timerMode;
 		final long time = System.currentTimeMillis();
 		for (int i = 0; i < rows.size(); i++)
 		{

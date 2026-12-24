@@ -43,6 +43,11 @@ public final class MarkScene implements SceneHook.Listener
 		/** Of labels, where 1 is as large as RuneLite draws them. */
 		float labelSize();
 
+		/** Called once per drawn frame before checking for bakes. */
+		default void prepare()
+		{
+		}
+
 		void failed();
 	}
 
@@ -199,6 +204,7 @@ public final class MarkScene implements SceneHook.Listener
 			renderer.camera(otherMatrix, otherCamera, height);
 		}
 
+		source.prepare();
 		if (letters.overflowed())
 		{
 			changed();
@@ -347,9 +353,25 @@ public final class MarkScene implements SceneHook.Listener
 	{
 		if (renderer != null && ground != null)
 		{
-			renderer.onWater();
-			renderer.outlines(outlines);
-			renderer.labels(parts, letters, source.labelSize());
+			// If moving() wrapped the glyph atlas, re-bake still labels before drawing so they never render garbled for a frame
+			if (letters.overflowed())
+			{
+				bake();
+				for (Deck d : decks.values())
+				{
+					if (d.seen == frame)
+					{
+						still.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
+						source.still(still);
+						d.part.still(still);
+					}
+					else
+					{
+						d.changed = true;
+					}
+				}
+			}
+			renderer.ending(parts, outlines, letters, source.labelSize());
 			// Sailed away, or gone
 			for (final Iterator<Deck> i = decks.values().iterator(); i.hasNext(); )
 			{

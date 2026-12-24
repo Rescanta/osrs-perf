@@ -4,9 +4,11 @@ import java.awt.Color;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.List;
+import net.runelite.api.Client;
 import net.runelite.api.GameObject;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.TileObject;
+import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.client.plugins.Plugin;
@@ -18,15 +20,17 @@ final class ObjectMarks extends Takeover
 {
 	private static final int HULL = 1, OUTLINE = 2, CLICKBOX = 4, TILE = 8;
 
+	private final Client client;
 	private final ObjectIndicatorsConfig config;
 	private Collection<?> objects = List.of();
 	private Method getObject, getComposition, getName, getBorder, getFill, getFlags;
 	private int flags, plain;
 	private float width, feather;
 
-	ObjectMarks(ObjectIndicatorsConfig config)
+	ObjectMarks(Client client, ObjectIndicatorsConfig config)
 	{
 		super(ObjectIndicatorsPlugin.class.getName(), "net.runelite.client.plugins.objectindicators.ObjectIndicatorsOverlay", "objectindicators");
+		this.client = client;
 		this.config = config;
 	}
 
@@ -98,6 +102,15 @@ final class ObjectMarks extends Takeover
 		if (wv == null || view != null && wv != view || object.getPlane() != wv.getPlane())
 		{
 			return null;
+		}
+		if (!wv.isTopLevel())
+		{
+			final WorldView top = client.getTopLevelWorldView();
+			final WorldEntity entity = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(wv.getId());
+			if (entity != null && entity.isHiddenForOverlap())
+			{
+				return null;
+			}
 		}
 		ObjectComposition c = (ObjectComposition) call(getComposition, marked);
 		if (c.getImpostorIds() != null)

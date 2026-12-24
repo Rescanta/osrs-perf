@@ -27,7 +27,7 @@ final class AgilityMarks extends Takeover
 {
 	/** As the plugin has them. */
 	private static final int REACH = 5000, TILE_WIDTH = 2, TILE_FILL = 50 << 24;
-	private static final Color TOO_HIGH = Color.ORANGE;
+	private static final int TOO_HIGH_RGB = Color.ORANGE.getRGB(), TOO_HIGH_DARK = Color.ORANGE.darker().getRGB();
 
 	private final Client client;
 	private final AgilityConfig config;
@@ -35,6 +35,9 @@ final class AgilityMarks extends Takeover
 	private Method getTile, getShortcut, getStick;
 	private Set<?> traps = Set.of(), courses = Set.of(), sepulchre = Set.of(), sepulchreSkilling = Set.of(), portals = Set.of();
 	private Collection<?> shortcuts = Set.of();
+	private boolean highlightShortcuts, showTrapOverlay, showClickboxes, highlightSepulchreObstacles, highlightSepulchreSkilling,
+		highlightPortals, highlightMarks, highlightStick, highlightSepulchreNpcs;
+	private int portalsRgb, portalsDark, markRgb, markDark, overlayRgb, overlayDark, trapRgb, stickRgb, sepulchreRgb;
 
 	AgilityMarks(Client client, AgilityConfig config)
 	{
@@ -68,6 +71,37 @@ final class AgilityMarks extends Takeover
 	}
 
 	@Override
+	void settings()
+	{
+		highlightShortcuts = config.highlightShortcuts();
+		showTrapOverlay = config.showTrapOverlay();
+		showClickboxes = config.showClickboxes();
+		highlightSepulchreObstacles = config.highlightSepulchreObstacles();
+		highlightSepulchreSkilling = config.highlightSepulchreSkilling();
+		highlightPortals = config.highlightPortals();
+		highlightMarks = config.highlightMarks();
+		highlightStick = config.highlightStick();
+		highlightSepulchreNpcs = config.highlightSepulchreNpcs();
+		final Color p = config.getPortalsColor(), m = config.getMarkColor(), o = config.getOverlayColor();
+		portalsRgb = argb(p); portalsDark = darkerRgb(p);
+		markRgb = argb(m); markDark = darkerRgb(m);
+		overlayRgb = argb(o); overlayDark = darkerRgb(o);
+		trapRgb = argb(config.getTrapColor());
+		stickRgb = argb(config.stickHighlightColor());
+		sepulchreRgb = argb(config.sepulchreHighlightColor());
+	}
+
+	private static int argb(Color c)
+	{
+		return c == null ? 0 : c.getRGB();
+	}
+
+	private static int darkerRgb(Color c)
+	{
+		return c == null ? 0 : c.darker().getRGB();
+	}
+
+	@Override
 	void stop()
 	{
 		agility = null;
@@ -84,11 +118,11 @@ final class AgilityMarks extends Takeover
 	{
 		final int id = object.getId();
 		return object.getWorldView() == view && ((Tile) call(getTile, obstacle)).getPlane() == view.getPlane()
-			&& (config.highlightShortcuts() || !shortcuts.contains(id))
-			&& (config.showTrapOverlay() || !traps.contains(id))
-			&& (config.showClickboxes() || !courses.contains(id))
-			&& (config.highlightSepulchreObstacles() || !sepulchre.contains(id))
-			&& (config.highlightSepulchreSkilling() || !sepulchreSkilling.contains(id))
+			&& (highlightShortcuts || !shortcuts.contains(id))
+			&& (showTrapOverlay || !traps.contains(id))
+			&& (showClickboxes || !courses.contains(id))
+			&& (highlightSepulchreObstacles || !sepulchre.contains(id))
+			&& (highlightSepulchreSkilling || !sepulchreSkilling.contains(id))
 			&& near(object.getLocalLocation());
 	}
 
@@ -106,73 +140,101 @@ final class AgilityMarks extends Takeover
 	@Override
 	void outlines(Outlines to, float scale)
 	{
-		final boolean mark = config.highlightMarks() && !agility.getMarksOfGrace().isEmpty();
-		for (Map.Entry<TileObject, ?> e : agility.getObstacles().entrySet())
+		final Map<TileObject, ?> obstacles = agility.getObstacles();
+		if (obstacles.isEmpty())
+		{
+			return;
+		}
+		final boolean mark = highlightMarks && !agility.getMarksOfGrace().isEmpty();
+		for (Map.Entry<TileObject, ?> e : obstacles.entrySet())
 		{
 			final TileObject object = e.getKey();
 			final int id = object.getId();
 			final boolean portal = portals.contains(id);
-			if (traps.contains(id) || portal && !config.highlightPortals() || !shown(object, e.getValue(), to.view()) || dangerous(id))
+			if (traps.contains(id) || portal && !highlightPortals || !shown(object, e.getValue(), to.view()) || dangerous(id))
 			{
 				continue;
 			}
 			final AgilityShortcut shortcut = (AgilityShortcut) call(getShortcut, e.getValue());
-			final Color color = portal ? config.getPortalsColor() : mark ? config.getMarkColor()
-				: shortcut == null || shortcut.getLevel() <= agility.getAgilityLevel() ? config.getOverlayColor() : TOO_HIGH;
-			final int fill = color.getRGB() & 0xFFFFFF | color.getAlpha() / 5 << 24;
+			final int rgb, dark;
+			if (portal)
+			{
+				rgb = portalsRgb; dark = portalsDark;
+			}
+			else if (mark)
+			{
+				rgb = markRgb; dark = markDark;
+			}
+			else if (shortcut == null || shortcut.getLevel() <= agility.getAgilityLevel())
+			{
+				rgb = overlayRgb; dark = overlayDark;
+			}
+			else
+			{
+				rgb = TOO_HIGH_RGB; dark = TOO_HIGH_DARK;
+			}
+			final int fill = rgb & 0xFFFFFF | (rgb >>> 24) / 5 << 24;
 			// The line gets darker with the mouse on it, and solid
-			to.object(object, new Outlines.Look().clickbox(color.getRGB(), fill, scale, color.darker().getRGB(), fill));
+			to.object(object, new Outlines.Look().clickbox(rgb, fill, scale, dark, fill));
 		}
 	}
 
 	@Override
 	void moving(Layer to, float scale)
 	{
-		if (config.showTrapOverlay())
+		if (showTrapOverlay)
 		{
-			for (Map.Entry<TileObject, ?> e : agility.getObstacles().entrySet())
+			final Map<TileObject, ?> obstacles = agility.getObstacles();
+			if (!obstacles.isEmpty())
 			{
-				final TileObject object = e.getKey();
-				if (traps.contains(object.getId()) && shown(object, e.getValue(), to.view()))
+				for (Map.Entry<TileObject, ?> e : obstacles.entrySet())
 				{
-					final LocalPoint at = object.getLocalLocation();
-					final boolean large = object instanceof GameObject;
-					to.area(object.getPlane(), at.getX(), at.getY(), large ? ((GameObject) object).sizeX() : 1, large ? ((GameObject) object).sizeY() : 1,
-						config.getTrapColor().getRGB(), TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
+					final TileObject object = e.getKey();
+					if (traps.contains(object.getId()) && shown(object, e.getValue(), to.view()))
+					{
+						final LocalPoint at = object.getLocalLocation();
+						final boolean large = object instanceof GameObject;
+						to.area(object.getPlane(), at.getX(), at.getY(), large ? ((GameObject) object).sizeX() : 1, large ? ((GameObject) object).sizeY() : 1,
+							trapRgb, TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
+					}
 				}
 			}
 		}
-		if (config.highlightMarks())
+		if (highlightMarks)
 		{
 			final List<Tile> marks = agility.getMarksOfGrace();
 			for (int i = 0; i < marks.size(); i++)
 			{
-				item(to, marks.get(i), config.getMarkColor(), scale);
+				item(to, marks.get(i), markRgb, scale);
 			}
 		}
-		if (config.highlightStick())
+		if (highlightStick)
 		{
-			item(to, (Tile) call(getStick, agility), config.stickHighlightColor(), scale);
+			item(to, (Tile) call(getStick, agility), stickRgb, scale);
 		}
-		if (config.highlightSepulchreNpcs())
+		if (highlightSepulchreNpcs)
 		{
-			for (NPC npc : agility.getNpcs())
+			final Set<NPC> npcs = agility.getNpcs();
+			if (!npcs.isEmpty())
 			{
-				final NPCComposition composition = npc.getTransformedComposition();
-				if (composition != null && npc.getWorldView() == to.view())
+				for (NPC npc : npcs)
 				{
-					tile(to, npc, composition.getSize(), false, true, config.sepulchreHighlightColor().getRGB(), TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
+					final NPCComposition composition = npc.getTransformedComposition();
+					if (composition != null && npc.getWorldView() == to.view())
+					{
+						tile(to, npc, composition.getSize(), false, true, sepulchreRgb, TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
+					}
 				}
 			}
 		}
 	}
 
-	private void item(Layer to, Tile tile, Color color, float scale)
+	private void item(Layer to, Tile tile, int rgb, float scale)
 	{
 		if (tile != null && tile.getLocalLocation().getWorldView() == to.view().getId() && tile.getPlane() == to.view().getPlane() && tile.getItemLayer() != null && near(tile.getLocalLocation()))
 		{
 			final LocalPoint at = tile.getLocalLocation();
-			to.area(tile.getPlane(), at.getX(), at.getY(), 1, color.getRGB(), TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
+			to.area(tile.getPlane(), at.getX(), at.getY(), 1, rgb, TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
 		}
 	}
 }

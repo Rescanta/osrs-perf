@@ -98,7 +98,18 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	private List<Held> held = List.of();
 	private MarkScene scene;
 	private volatile boolean running, broken;
+	/** Whether the marks were ours to draw when look() last asked. */
+	private volatile boolean drawing;
 	private int plane;
+	private float widthScale = 1f, labelScale = 1f;
+	private int renderDistance = 104;
+
+	private void readConfig()
+	{
+		widthScale = config.width() / 100f;
+		labelScale = config.labelSize() / 100f;
+		renderDistance = config.distance();
+	}
 
 	@Provides
 	GpuMarkersConfig provideConfig(ConfigManager configManager)
@@ -120,7 +131,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 				new Held(new IndicatorTiles(client, configManager.getConfig(TileIndicatorsConfig.class))),
 				new Held(new NpcMarks(client, npcUtil)),
 				new Held(new LarvaMarks(client)),
-				new Held(new ObjectMarks(configManager.getConfig(ObjectIndicatorsConfig.class))),
+				new Held(new ObjectMarks(client, configManager.getConfig(ObjectIndicatorsConfig.class))),
 				new Held(new AgilityMarks(client, configManager.getConfig(AgilityConfig.class))),
 				new Held(new RooftopMarks(client)),
 				new Held(new ItemMarks(client, configManager.getConfig(GroundItemsConfig.class))),
@@ -132,6 +143,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		scene = new MarkScene(client, configManager.getConfig(GpuPluginConfig.class), () -> runeLiteConfig.dynamicOverlayFont().getFont(), this);
 		clientThread.invoke(() ->
 		{
+			readConfig();
 			running = true;
 			hook.add(scene);
 			hook.setFastCharacters(config.fastCharacters());
@@ -162,9 +174,9 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		{
 			return;
 		}
-		final boolean before = hook.active();
 		hook.check();
-		if (before != hook.active())
+		// Also when the hook let go by itself, in the middle of a frame
+		if (drawing != hook.active())
 		{
 			look();
 		}
@@ -174,7 +186,15 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 			plane = wv.getPlane();
 			scene.changed();
 		}
-		check(false);
+	}
+
+	@Override
+	public void prepare()
+	{
+		if (running)
+		{
+			check(false);
+		}
 	}
 
 	@Subscribe
@@ -311,6 +331,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 					}
 					break;
 				case GpuMarkersConfig.GROUP:
+					readConfig();
 					hook.setFastCharacters(config.fastCharacters());
 					look();
 					break;
@@ -342,7 +363,8 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	/** Puts aside the overlays whose marks we draw, and back those whose marks we do not. */
 	private synchronized void look()
 	{
-		final boolean on = running && !broken && hook.active();
+		drawing = hook.active();
+		final boolean on = running && !broken && drawing;
 		for (Held h : held)
 		{
 			final Plugin from = on && h.marks.wanted(config) ? active(h.marks.plugin) : null;
@@ -473,14 +495,14 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	@Override
 	public synchronized void still(Layer to)
 	{
-		final float scale = config.width() / 100f;
+		final float scale = widthScale;
 		each(marks -> marks.still(to, scale));
 	}
 
 	@Override
 	public synchronized void moving(Layer to)
 	{
-		final float scale = config.width() / 100f;
+		final float scale = widthScale;
 		if (to.view() != null)
 		{
 			each(marks -> marks.moving(to, scale));
@@ -490,20 +512,20 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	@Override
 	public synchronized void outlines(Outlines to)
 	{
-		final float scale = config.width() / 100f;
+		final float scale = widthScale;
 		each(marks -> marks.outlines(to, scale));
 	}
 
 	@Override
 	public int distance()
 	{
-		return config.distance();
+		return renderDistance;
 	}
 
 	@Override
 	public float labelSize()
 	{
-		return config.labelSize() / 100f;
+		return labelScale;
 	}
 
 	@Override

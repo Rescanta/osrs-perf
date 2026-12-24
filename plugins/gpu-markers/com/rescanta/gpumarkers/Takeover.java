@@ -4,7 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.NPC;
@@ -169,10 +169,10 @@ abstract class Takeover
 			field = field(overlay.getClass(), "config");
 			real = field.get(overlay);
 			final Class<?> type = field.getType();
-			final Map<String, Object> off = new HashMap<>();
+			final Map<String, Object> off = new IdentityHashMap<>();
 			for (String name : names)
 			{
-				off.put(name, off(type.getMethod(name)));
+				off.put(name.intern(), off(type.getMethod(name)));
 			}
 			field.set(overlay, Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, m, arguments) ->
 			{

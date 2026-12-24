@@ -24,6 +24,7 @@ final class FishingMarks extends Takeover
 	/** As the plugin has them. */
 	private static final int AERIAL_REACH = 4, TILE_WIDTH = 2, TILE_FILL = 50 << 24;
 	private static final Duration MINNOW_WARNING = Duration.ofSeconds(12);
+	private static final int MINNOW_WARN_DARK = Color.ORANGE.darker().getRGB();
 
 	private final Client client;
 	private final FishingConfig config;
@@ -31,6 +32,8 @@ final class FishingMarks extends Takeover
 	private Method getCurrent, getMinnows, getTime;
 	private List<?> spots = List.of();
 	private Field hidden;
+	private boolean showSpotTiles, showSpotNames, onlyCurrentSpot, showMinnowOverlay;
+	private int minnowsDark, aerialDark, harpoonDark, overlayDark;
 
 	FishingMarks(Client client, FishingConfig config)
 	{
@@ -67,37 +70,54 @@ final class FishingMarks extends Takeover
 	}
 
 	@Override
+	void settings()
+	{
+		showSpotTiles = config.showSpotTiles();
+		showSpotNames = config.showSpotNames();
+		onlyCurrentSpot = config.onlyCurrentSpot();
+		showMinnowOverlay = config.showMinnowOverlay();
+		minnowsDark = darkerRgb(config.getMinnowsOverlayColor());
+		aerialDark = darkerRgb(config.getAerialOverlayColor());
+		harpoonDark = darkerRgb(config.getHarpoonfishOverlayColor());
+		overlayDark = darkerRgb(config.getOverlayColor());
+	}
+
+	private static int darkerRgb(Color c)
+	{
+		return c == null ? 0 : c.darker().getRGB();
+	}
+
+	@Override
 	Set<String> muted()
 	{
 		return Set.of("showSpotTiles", "showSpotNames");
 	}
 
-	private Color color(NPC npc, FishingSpot spot)
+	private int color(NPC npc, FishingSpot spot)
 	{
-		if (spot == FishingSpot.MINNOW && config.showMinnowOverlay())
+		if (spot == FishingSpot.MINNOW && showMinnowOverlay)
 		{
 			final Object minnow = ((Map<?, ?>) call(getMinnows, fishing)).get(npc.getIndex());
 			if (minnow != null && Duration.between((Instant) call(getTime, minnow), Instant.now()).compareTo(MINNOW_WARNING) > 0)
 			{
-				return Color.ORANGE;
+				return MINNOW_WARN_DARK;
 			}
 		}
-		return npc.getGraphic() == SpotanimID.MINNOW_FISHING_FLYINGFISH ? config.getMinnowsOverlayColor()
+		return npc.getGraphic() == SpotanimID.MINNOW_FISHING_FLYINGFISH ? minnowsDark
 			: spot == FishingSpot.COMMON_TENCH && npc.getWorldLocation().distanceTo2D(client.getLocalPlayer().getWorldLocation()) <= AERIAL_REACH
-			? config.getAerialOverlayColor()
-			: spot == FishingSpot.HARPOONFISH && npc.getId() == NpcID.TEMPOROSS_HARPOONFISH_FISHINGSPOT_SPECIAL ? config.getHarpoonfishOverlayColor()
-			: config.getOverlayColor();
+			? aerialDark
+			: spot == FishingSpot.HARPOONFISH && npc.getId() == NpcID.TEMPOROSS_HARPOONFISH_FISHINGSPOT_SPECIAL ? harpoonDark
+			: overlayDark;
 	}
 
 	@Override
 	void moving(Layer to, float scale)
 	{
-		final boolean tiles = config.showSpotTiles(), names = config.showSpotNames();
-		if (!tiles && !names || (boolean) get(hidden, overlay) || client.getLocalPlayer() == null)
+		if (spots.isEmpty() || !showSpotTiles && !showSpotNames || (boolean) get(hidden, overlay) || client.getLocalPlayer() == null)
 		{
 			return;
 		}
-		final Object current = config.onlyCurrentSpot() ? call(getCurrent, fishing) : null;
+		final Object current = onlyCurrentSpot ? call(getCurrent, fishing) : null;
 		FishingSpot before = null;
 		WorldPoint place = null;
 		for (int i = 0; i < spots.size(); i++)
@@ -116,12 +136,12 @@ final class FishingMarks extends Takeover
 			}
 			before = spot;
 			place = at;
-			final int color = color(npc, spot).darker().getRGB();
-			if (tiles)
+			final int color = color(npc, spot);
+			if (showSpotTiles)
 			{
 				tile(to, npc, npc.getComposition().getSize(), false, true, color, TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
 			}
-			if (names)
+			if (showSpotNames)
 			{
 				above(to, npc, spot.getName(), color, Letters.Behind.SHADOW);
 			}

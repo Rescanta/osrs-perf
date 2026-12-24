@@ -31,6 +31,7 @@ public final class Layer
 
 	final Pieces pieces = new Pieces();
 	private ByteBuffer labels = ByteBuffer.allocateDirect(16 * Letters.SIZE).order(ByteOrder.nativeOrder());
+	private ByteBuffer labelsView = labels.duplicate().order(ByteOrder.nativeOrder());
 
 	/** Points around an area, and its cells. */
 	private float[][] around = points(64), grid = points(64);
@@ -96,6 +97,7 @@ public final class Layer
 			labels.flip();
 			more.put(labels);
 			labels = more;
+			labelsView = labels.duplicate().order(ByteOrder.nativeOrder());
 		}
 		Letters.put(labels, x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, letters.place(text, behind), rgb, right, higher);
 	}
@@ -149,9 +151,8 @@ public final class Layer
 
 	ByteBuffer labels()
 	{
-		final ByteBuffer b = labels.duplicate().order(ByteOrder.nativeOrder());
-		b.flip();
-		return b;
+		labelsView.clear().limit(labels.position());
+		return labelsView;
 	}
 
 	/** A square around a point that need not be on the tile grid, such as under an NPC on its way. */
@@ -170,23 +171,60 @@ public final class Layer
 			return;
 		}
 		final int level = ground.level(plane, sceneX, sceneY);
-		int nx = cuts(x - halfX, x + halfX, xs(Math.max(tilesX, tilesY))), ny = cuts(y - halfY, y + halfY, ys);
-		if (flat(level, nx, ny))
+		// Fast path for a single grid-aligned tile (true tiles, tile indicators, items, traps, fishing spots)
+		if (tilesX == 1 && tilesY == 1 && style == Style.WHOLE && x - halfX == sceneX * TILE && y - halfY == sceneY * TILE)
 		{
-			xs[1] = xs[nx - 1];
-			ys[1] = ys[ny - 1];
-			nx = ny = 2;
+			final float wx = sceneX * TILE, ex = wx + TILE, sy = sceneY * TILE, ny = sy + TILE;
+			final float[] sw = around[0], se = around[1], ne = around[2], nw = around[3];
+			sw[0] = wx; sw[1] = ground.height(level, sceneX, sceneY);         sw[2] = sy;
+			se[0] = ex; se[1] = ground.height(level, sceneX + 1, sceneY);     se[2] = sy;
+			ne[0] = ex; ne[1] = ground.height(level, sceneX + 1, sceneY + 1); ne[2] = ny;
+			nw[0] = wx; nw[1] = ground.height(level, sceneX, sceneY + 1);     nw[2] = ny;
+			if (fill >>> 24 > Network.INVISIBLE)
+			{
+				pieces.fill(sw, se, nw, ne, fill);
+			}
+			if (line >>> 24 > Network.INVISIBLE && width > 0)
+			{
+				final float half = width / 2;
+				segment(sw, se, nw, ne, half, half, half, line);
+				segment(se, ne, sw, nw, half, half, half, line);
+				segment(ne, nw, se, sw, half, half, half, line);
+				segment(nw, sw, ne, se, half, half, half, line);
+			}
+			return;
 		}
+		int nx = cuts(x - halfX, x + halfX, xs(Math.max(tilesX, tilesY))), ny = cuts(y - halfY, y + halfY, ys);
 		if (grid.length < nx * ny)
 		{
 			grid = points(nx * ny);
 		}
+		// Compute heights once and check flatness in the same pass
+		final float first = ground.height(level, xs[0], ys[0]);
+		boolean isFlat = true;
 		for (int i = 0; i < nx; i++)
 		{
+			final float gx = xs[i];
 			for (int j = 0; j < ny; j++)
 			{
-				set(grid[i * ny + j], level, xs[i], ys[j]);
+				final float[] p = grid[i * ny + j];
+				final float gy = ys[j];
+				final float h = i == 0 && j == 0 ? first : ground.height(level, gx, gy);
+				p[0] = gx;
+				p[1] = h;
+				p[2] = gy;
+				if (h != first)
+				{
+					isFlat = false;
+				}
 			}
+		}
+		if (isFlat && (nx > 2 || ny > 2))
+		{
+			copy(grid[ny - 1], grid[1]);
+			copy(grid[(nx - 1) * ny], grid[2]);
+			copy(grid[nx * ny - 1], grid[3]);
+			nx = ny = 2;
 		}
 		if (fill >>> 24 > Network.INVISIBLE)
 		{
@@ -246,8 +284,8 @@ public final class Layer
 			final float[] p = around[i];
 			p[0] = x * TILE;
 			p[2] = y * TILE;
-			final boolean there = ground.has(x, y) && Math.max(Math.abs(p[0] - distanceX), Math.abs(p[2] - distanceY)) < distance + TILE;
-			p[1] = there ? ground.height(ground.level(plane, x, y), x, y) : NOWHERE;
+			final boolean there = ground.hasCorner(x, y) && Math.max(Math.abs(p[0] - distanceX), Math.abs(p[2] - distanceY)) < distance + TILE;
+			p[1] = there ? ground.height(ground.levelClamped(plane, x, y), x, y) : NOWHERE;
 		}
 		closed(count, line, width);
 	}
@@ -273,22 +311,6 @@ public final class Layer
 		}
 		out[n++] = to;
 		return n;
-	}
-
-	private boolean flat(int level, int nx, int ny)
-	{
-		final float first = ground.height(level, xs[0], ys[0]);
-		for (int i = 0; i < nx; i++)
-		{
-			for (int j = 0; j < ny; j++)
-			{
-				if (ground.height(level, xs[i], ys[j]) != first)
-				{
-					return false;
-				}
-			}
-		}
-		return true;
 	}
 
 	private void set(float[] p, int level, float x, float y)

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import net.runelite.client.plugins.gpu.GpuPlugin;
 import static org.lwjgl.opengl.GL33C.*;
@@ -16,6 +17,8 @@ public final class MarkRenderer
 	{
 		private final int vao = glGenVertexArrays(), vbo = glGenBuffers();
 		private int count;
+		/** Snapshot of the last streamed upload so unchanged per-frame data skips glBufferData. */
+		private ByteBuffer last;
 
 		/** Sizes: of the attributes, in floats; a colour of four bytes follows them. */
 		private Batch(int record, int... sizes)
@@ -42,11 +45,39 @@ public final class MarkRenderer
 		{
 			if (count > 0)
 			{
+				if (usage == GL_STREAM_DRAW && same(records, count))
+				{
+					this.count = count;
+					return;
+				}
 				glBindBuffer(GL_ARRAY_BUFFER, vbo);
 				glBufferData(GL_ARRAY_BUFFER, records, usage);
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				if (usage == GL_STREAM_DRAW)
+				{
+					remember(records);
+				}
 			}
 			this.count = count;
+		}
+
+		private boolean same(ByteBuffer records, int count)
+		{
+			return this.count == count && last != null && last.limit() == records.remaining() && last.equals(records);
+		}
+
+		private void remember(ByteBuffer records)
+		{
+			final int bytes = records.remaining();
+			if (last == null || last.capacity() < bytes)
+			{
+				last = ByteBuffer.allocateDirect(Math.max(bytes, 1024));
+			}
+			final int pos = records.position();
+			last.clear();
+			last.put(records);
+			last.flip();
+			records.position(pos);
 		}
 
 		private void draw(int vertices, int mode)
@@ -148,9 +179,14 @@ public final class MarkRenderer
 
 		Program(String name)
 		{
-			final int v = shader(GL_VERTEX_SHADER, source(MarkRenderer.class, name + ".vert")
+			this(name, name);
+		}
+
+		Program(String vert, String frag)
+		{
+			final int v = shader(GL_VERTEX_SHADER, source(MarkRenderer.class, vert + ".vert")
 				.replace("//CAMERA", (water ? "#define WATER\n" : "") + source(MarkRenderer.class, "camera.glsl")));
-			String f = source(MarkRenderer.class, name + ".frag");
+			String f = source(MarkRenderer.class, frag + ".frag");
 			if (colorBlindMode > 0)
 			{
 				// RuneLite's own filter, so that marks change like the ground
@@ -208,9 +244,10 @@ public final class MarkRenderer
 	private final float colorBlindIntensity;
 	private final boolean water;
 	private final Program marks, words;
-	private int uWater, uFirst, uPart, waterTexture, waterFirst;
+	private int uFirst, uPart, waterTexture, waterFirst, waterWide;
+	private float[] lastWater;
 	private OutlineRenderer outlines;
-	private final int uLetters, uSize, uScale;
+	private final int uSize, uScale;
 	private final Batch above;
 	final Part main;
 	private final int texture;
@@ -230,26 +267,36 @@ public final class MarkRenderer
 		this.colorBlindIntensity = colorBlindIntensity;
 		marks = new Program("marks");
 		words = new Program("labels");
-		uLetters = words.uniform("letters");
 		uSize = words.uniform("size");
 		uScale = words.uniform("scale");
+		final int prev = glGetInteger(GL_CURRENT_PROGRAM);
+		glUseProgram(words.id);
+		glUniform1i(words.uniform("letters"), UNIT);
 		main = new Part();
 		above = new Batch(Pieces.SIZE, 3, 3, 3, 3, 3);
 		texture = glGenTextures();
 		if (water)
 		{
-			uWater = marks.uniform("water");
+			glUseProgram(marks.id);
+			glUniform1i(marks.uniform("water"), UNIT);
 			uFirst = marks.uniform("first");
 			uPart = marks.uniform("part");
 			waterTexture = glGenTextures();
 			water(new float[]{Float.MAX_VALUE}, 1, 0);
 		}
+		glUseProgram(prev);
 	}
 
 	/** The height of the water's surface on each tile, Float.MAX_VALUE without water; one row for each y. First: where scene tile 0 is. */
 	void water(float[] heights, int wide, int first)
 	{
+		if (first == waterFirst && wide == waterWide && lastWater != null && Arrays.equals(lastWater, heights))
+		{
+			return;
+		}
 		waterFirst = first;
+		waterWide = wide;
+		lastWater = heights;
 		final int unit = glGetInteger(GL_ACTIVE_TEXTURE);
 		glActiveTexture(GL_TEXTURE0 + UNIT);
 		glBindTexture(GL_TEXTURE_2D, waterTexture);
@@ -385,31 +432,96 @@ public final class MarkRenderer
 			unit = glGetInteger(GL_ACTIVE_TEXTURE);
 			glActiveTexture(GL_TEXTURE0 + UNIT);
 			glBindTexture(GL_TEXTURE_2D, waterTexture);
-			glUniform1i(uWater, UNIT);
 			glUniform1i(uFirst, waterFirst);
 			glUniform1i(uPart, part);
 		}
 	}
 
-	/** The marks draw() left out, when the water is there. Unlike the others they hide behind what stands in front of them. */
-	void onWater()
+	/** Draws water-surface marks, outlines/hulls, and labels in a single GL state bracket. */
+	void ending(List<Part> parts, Outlines from, Letters letters, float size)
 	{
-		if (!water || main.marks() == 0)
+		above.upload(from.above.finished(), from.above.count(), GL_STREAM_DRAW);
+		final boolean doWater = water && main.marks() > 0;
+		final boolean doOutlines = from.count() > 0 || above.count > 0;
+		int labelCount = 0;
+		for (int i = 0; i < parts.size(); i++)
+		{
+			labelCount += parts.get(i).labels();
+		}
+		if (!doWater && !doOutlines && labelCount == 0)
 		{
 			return;
 		}
-		final int before = begin(), test = glGetInteger(GL_DEPTH_FUNC);
-		final boolean write = glGetBoolean(GL_DEPTH_WRITEMASK);
-		glEnable(GL_DEPTH_TEST);
-		glDepthFunc(GL_GEQUAL);
-		glDepthMask(false);
-		marks(2, main);
-		main.draw();
-		glBindTexture(GL_TEXTURE_2D, 0);
-		glActiveTexture(unit);
-		glDepthMask(write);
-		glDepthFunc(test);
-		end(before);
+		final int before = begin();
+		try
+		{
+			if (doWater)
+			{
+				final int test = glGetInteger(GL_DEPTH_FUNC);
+				final boolean write = glGetBoolean(GL_DEPTH_WRITEMASK);
+				glEnable(GL_DEPTH_TEST);
+				glDepthFunc(GL_GEQUAL);
+				glDepthMask(false);
+				marks(2, main);
+				main.draw();
+				glBindTexture(GL_TEXTURE_2D, 0);
+				glActiveTexture(unit);
+				glDepthMask(write);
+				glDepthFunc(test);
+				glDisable(GL_DEPTH_TEST);
+			}
+			if (doOutlines)
+			{
+				if (above.count > 0)
+				{
+					// Around the player's reach, marks fade out. Characters do not
+					final float far = reachFar;
+					reachFar = 1e6f;
+					marks(0, main);
+					reachFar = far;
+					above.draw(6, GL_TRIANGLES);
+					if (water)
+					{
+						glBindTexture(GL_TEXTURE_2D, 0);
+						glActiveTexture(unit);
+					}
+				}
+				if (from.count() > 0)
+				{
+					if (outlines == null)
+					{
+						outlines = new OutlineRenderer(this);
+					}
+					outlines.draw(from, viewport);
+				}
+			}
+			if (labelCount > 0)
+			{
+				final int prevUnit = glGetInteger(GL_ACTIVE_TEXTURE);
+				glActiveTexture(GL_TEXTURE0 + UNIT);
+				glBindTexture(GL_TEXTURE_2D, texture);
+				send(letters);
+				final float scale = (float) viewport[3] / clientHeight * size;
+				for (int i = 0; i < parts.size(); i++)
+				{
+					final Part part = parts.get(i);
+					if (part.labels() > 0)
+					{
+						words.use(part);
+						glUniform2f(uSize, Letters.WIDTH, textureHeight);
+						glUniform1f(uScale, scale);
+						part.stillLabels.draw(4, GL_TRIANGLE_STRIP);
+						part.movingLabels.draw(4, GL_TRIANGLE_STRIP);
+					}
+				}
+				glBindTexture(GL_TEXTURE_2D, 0);
+				glActiveTexture(prevUnit);
+			}
+		}
+		finally
+		{
+			end(before);
+		}
 	}
 
 	private int begin()
@@ -427,77 +539,9 @@ public final class MarkRenderer
 		glUseProgram(program);
 	}
 
-	/** Size: 1 is as large as RuneLite draws text, which Stretched Mode enlarges. */
-	void labels(List<Part> parts, Letters letters, float size)
-	{
-		int count = 0;
-		for (int i = 0; i < parts.size(); i++)
-		{
-			count += parts.get(i).labels();
-		}
-		if (count == 0)
-		{
-			return;
-		}
-		final int before = begin();
-		final int unit = glGetInteger(GL_ACTIVE_TEXTURE);
-		glActiveTexture(GL_TEXTURE0 + UNIT);
-		glBindTexture(GL_TEXTURE_2D, texture);
-		send(letters);
-		for (int i = 0; i < parts.size(); i++)
-		{
-			final Part part = parts.get(i);
-			if (part.labels() > 0)
-			{
-				words.use(part);
-				glUniform1i(uLetters, UNIT);
-				glUniform2f(uSize, Letters.WIDTH, textureHeight);
-				glUniform1f(uScale, (float) viewport[3] / clientHeight * size);
-				part.stillLabels.draw(4, GL_TRIANGLE_STRIP);
-				part.movingLabels.draw(4, GL_TRIANGLE_STRIP);
-			}
-		}
-		glBindTexture(GL_TEXTURE_2D, 0);
-		glActiveTexture(unit);
-		end(before);
-	}
-
 	float[] matrix()
 	{
 		return main.matrix;
-	}
-
-	void outlines(Outlines from)
-	{
-		above.upload(from.above.finished(), from.above.count(), GL_STREAM_DRAW);
-		if (from.count() == 0 && above.count == 0)
-		{
-			return;
-		}
-		final int before = begin();
-		if (above.count > 0)
-		{
-			// Around the player's reach, marks fade out. Characters do not
-			final float far = reachFar;
-			reachFar = 1e6f;
-			marks(0, main);
-			reachFar = far;
-			above.draw(6, GL_TRIANGLES);
-			if (water)
-			{
-				glBindTexture(GL_TEXTURE_2D, 0);
-				glActiveTexture(unit);
-			}
-		}
-		if (from.count() > 0)
-		{
-			if (outlines == null)
-			{
-				outlines = new OutlineRenderer(this);
-			}
-			outlines.draw(from, viewport);
-		}
-		end(before);
 	}
 
 	private void send(Letters letters)

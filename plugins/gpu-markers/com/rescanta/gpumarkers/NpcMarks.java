@@ -80,7 +80,7 @@ final class NpcMarks extends Takeover
 	private Method getNames, specificColor;
 	/** For names already seen, what to write above the NPC: nothing for most. */
 	private final Map<String, String> names = new HashMap<>();
-	private List<?> namesFrom;
+	private int namesHash = Integer.MIN_VALUE;
 
 	private Object respawns;
 	private Method getDead, getPlaces, getSize, getDied, getTime, getLastTick;
@@ -150,7 +150,8 @@ final class NpcMarks extends Takeover
 	void stop()
 	{
 		container = colors = config = respawns = null;
-		namesFrom = null;
+		namesHash = Integer.MIN_VALUE;
+		names.clear();
 	}
 
 	private Object setting(String name)
@@ -201,7 +202,7 @@ final class NpcMarks extends Takeover
 		final String behindName = ((Enum<?>) setting("fontBackground")).name();
 		behind = behindName.equals("OUTLINE") ? Letters.Behind.OUTLINE
 			: behindName.equals("SHADOW") ? Letters.Behind.LONG_SHADOW : Letters.Behind.SHADOW;
-		namesFrom = null;
+		namesHash = Integer.MIN_VALUE;
 		final String timer = ((Enum<?>) setting("respawnTimer")).name();
 		timers = !timer.equals("OFF");
 		seconds = timer.equals("SECONDS");
@@ -251,34 +252,60 @@ final class NpcMarks extends Takeover
 			if (hulled || filled)
 			{
 				final Object of = get((hulled ? hull : area).of, info);
-				Color inside = color(hulled ? hull : area, of, true, task);
+				final boolean hasFill = task ? taskFill != null : get(fill, of) != null;
+				int inside = colorArgb(hulled ? hull : area, of, true, task);
 				if (!hulled)
 				{
 					// The plugin's own rules: an area without a fill has the colour of its line, and one that cannot be seen shows a little
-					inside = inside == null ? color(area, of, false, task) : inside;
-					inside = inside != null && inside.getAlpha() == 0 ? new Color(inside.getRed(), inside.getGreen(), inside.getBlue(), 50) : inside;
+					final boolean hasLine = task ? taskColor != null : get(color, of) != null;
+					if (!hasFill)
+					{
+						inside = colorArgb(area, of, false, task);
+					}
+					if ((hasFill || hasLine) && (inside >>> 24) == 0)
+					{
+						inside = inside & 0xFFFFFF | 50 << 24;
+					}
 				}
-				to.character(n).hull(hulled ? argb(color(hull, of, false, task)) : 0, argb(inside), hulled ? hull.width * scale : 0);
+				to.character(n).hull(hulled ? colorArgb(hull, of, false, task) : 0, inside, hulled ? hull.width * scale : 0);
 			}
 			if (outlined)
 			{
-				to.character(n).outline(argb(color(outline, get(outline.of, info), false, task)), outline.width * scale, feather);
+				to.character(n).outline(colorArgb(outline, get(outline.of, info), false, task), outline.width * scale, feather);
 			}
 			if (clicked)
 			{
 				final Object of = get(clickbox.of, info);
-				final Color line = color(clickbox, of, false, task);
-				final int inside = argb(color(clickbox, of, true, task));
+				final int line = colorArgb(clickbox, of, false, task);
+				final int inside = colorArgb(clickbox, of, true, task);
 				// The plugin's own: one pixel wide, and darker with the mouse on it
-				to.character(n).clickbox(argb(line), inside, scale, line == null ? 0 : line.darker().getRGB() & 0xFFFFFF | line.getAlpha() << 24, inside);
+				to.character(n).clickbox(line, inside, scale, line == 0 ? 0 : darker(line), inside);
 			}
 		}
 	}
 
-	private Color color(Kind kind, Object look, boolean inside, boolean task)
+	private int colorArgb(Kind kind, Object look, boolean inside, boolean task)
 	{
 		final Color ofTask = inside ? taskFill : taskColor, set = task ? ofTask : (Color) get(inside ? fill : color, look);
-		return task || kind.rave ? raving(set, (Color) call(resolveColor, colors, task, ofTask, set, kind.rave, kind.raveSpeed)) : set;
+		if (set == null)
+		{
+			return 0;
+		}
+		if (!task && !kind.rave)
+		{
+			return set.getRGB();
+		}
+		final Color now = (Color) call(resolveColor, colors, task, ofTask, set, kind.rave, kind.raveSpeed);
+		return now == null ? set.getRGB() : now.getRGB() & 0xFFFFFF | set.getRGB() & 0xFF000000;
+	}
+
+	/** Matches java.awt.Color.darker() (factor 0.7) without allocating a Color object. */
+	private static int darker(int argb)
+	{
+		final int r = (int) ((argb >> 16 & 255) * 0.7);
+		final int g = (int) ((argb >> 8 & 255) * 0.7);
+		final int b = (int) ((argb & 255) * 0.7);
+		return argb & 0xFF000000 | r << 16 | g << 8 | b;
 	}
 
 	@Override
@@ -286,10 +313,20 @@ final class NpcMarks extends Takeover
 	{
 		final List<?> infos = (List<?>) call(getNpcList, container), names = (List<?>) call(getNames, container);
 		final boolean named = !theirs && !names.isEmpty();
-		if (names != namesFrom)
+		if (named)
 		{
-			namesFrom = names;
-			this.names.clear();
+			// NameAndIdContainer mutates its list in place, so check contents rather than list identity
+			int h = names.size();
+			for (int i = 0; i < names.size(); i++)
+			{
+				final Object p = names.get(i);
+				h = h * 31 + (p == null ? 0 : p.hashCode());
+			}
+			if (h != namesHash)
+			{
+				namesHash = h;
+				this.names.clear();
+			}
 		}
 		for (int i = 0; i < infos.size(); i++)
 		{
@@ -325,7 +362,7 @@ final class NpcMarks extends Takeover
 				{
 					final Kind kind = kinds[k];
 					final Object look = get(kind.of, info);
-					tile(to, n, size, kind.really, kind.whole, argb(color(kind, look, false, task)), argb(color(kind, look, true, task)),
+					tile(to, n, size, kind.really, kind.whole, colorArgb(kind, look, false, task), colorArgb(kind, look, true, task),
 						kind.width * scale, kind.style);
 				}
 			}
@@ -430,12 +467,6 @@ final class NpcMarks extends Takeover
 			}
 		}
 		return true;
-	}
-
-	/** The colour of the moment with the opacity that was set. */
-	private static Color raving(Color set, Color now)
-	{
-		return set == null || now == null || set.equals(now) ? set : new Color(now.getRed(), now.getGreen(), now.getBlue(), set.getAlpha());
 	}
 
 	private static int argb(Color c)

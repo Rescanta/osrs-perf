@@ -162,6 +162,11 @@ final class SailingMarks extends Takeover
 		states = Map.of();
 		boats = config = null;
 		trueTile = rapids = lightning = extractor = sails = cargo = salvage = crates = null;
+		if (nowhere != null)
+		{
+			nowhere.dispose();
+			nowhere = null;
+		}
 	}
 
 	/** Its parts are switched one by one. */

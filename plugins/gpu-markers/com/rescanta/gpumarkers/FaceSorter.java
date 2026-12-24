@@ -76,67 +76,106 @@ final class FaceSorter
 	void sorted(Projection projection, Model model, int orientation, int x, int y, int z, int cameraX, int cameraY, int cameraZ,
 		IntBuffer opaque, IntBuffer clear, boolean byPriority)
 	{
-		place(projection, model, orientation, x, y, z);
-		final int n = sort(facing(model));
+		if (model.getDiameter() >= MOST_DIAMETER)
+		{
+			return;
+		}
+		placeProjected(projection, model, orientation, x, y, z);
 		final byte[] priorities = byPriority ? model.getFaceRenderPriorities() : null;
+		final int n = sort(facing(model), priorities != null);
+		if (n == 0)
+		{
+			return;
+		}
 		write(model, priorities == null ? order : byPriority(priorities, n), n, orientation, cameraX - x, cameraY - y, cameraZ - z, opaque, clear);
 	}
 
 	/** As they come, all of them, with no regard to how transparent. */
 	void plain(Model model, int orientation, int x, int y, int z, int cameraX, int cameraY, int cameraZ, IntBuffer to)
 	{
-		place(null, model, orientation, x, y, z);
-		final int faces = model.getFaceCount();
-		final int[] color3 = model.getFaceColors3();
-		int n = 0;
-		for (int f = 0; f < faces; f++)
-		{
-			if (color3[f] != -2)
-			{
-				order[n++] = f;
-			}
-		}
-		write(model, order, n, orientation, cameraX - x, cameraY - y, cameraZ - z, to, null);
+		placePlain(model, orientation, x, y, z);
+		writePlain(model, orientation, cameraX - x, cameraY - y, cameraZ - z, to);
 	}
 
-	private void place(Projection projection, Model model, int orientation, int x, int y, int z)
+	private void placePlain(Model model, int orientation, int x, int y, int z)
+	{
+		final int n = model.getVerticesCount();
+		final float[] vx = model.getVerticesX(), vy = model.getVerticesY(), vz = model.getVerticesZ();
+		final long[] places = this.places;
+		if (orientation == 0)
+		{
+			for (int i = 0, k = 0; i < n; i++, k += 2)
+			{
+				places[k] = Float.floatToRawIntBits(vx[i] + x) & 0xFFFFFFFFL | (long) Float.floatToRawIntBits(vy[i] + y) << 32;
+				places[k + 1] = Float.floatToRawIntBits(vz[i] + z) & 0xFFFFFFFFL;
+			}
+		}
+		else
+		{
+			final float sin = Perspective.SINEF[orientation], cos = Perspective.COSINEF[orientation];
+			for (int i = 0, k = 0; i < n; i++, k += 2)
+			{
+				final float ox = vx[i], oz = vz[i];
+				places[k] = Float.floatToRawIntBits(oz * sin + ox * cos + x) & 0xFFFFFFFFL | (long) Float.floatToRawIntBits(vy[i] + y) << 32;
+				places[k + 1] = Float.floatToRawIntBits(oz * cos - ox * sin + z) & 0xFFFFFFFFL;
+			}
+		}
+	}
+
+	private void placeProjected(Projection projection, Model model, int orientation, int x, int y, int z)
 	{
 		final int n = model.getVerticesCount();
 		final float[] vx = model.getVerticesX(), vy = model.getVerticesY(), vz = model.getVerticesZ(), p = out;
-		final float sin = Perspective.SINEF[orientation], cos = Perspective.COSINEF[orientation];
-		final int middle = projection == null ? 0 : (int) projection.project(x, y, z, p)[2];
+		final long[] places = this.places;
+		final float[] flatX = this.flatX, flatY = this.flatY;
+		final int[] distances = this.distances;
+		final int middle = (int) projection.project(x, y, z, p)[2];
 		boolean behind = false;
-		for (int i = 0; i < n; i++)
+		if (orientation == 0)
 		{
-			float ax = vx[i], ay = vy[i], az = vz[i];
-			if (orientation != 0)
+			for (int i = 0, k = 0; i < n; i++, k += 2)
 			{
-				final float before = ax;
-				ax = az * sin + before * cos;
-				az = az * cos - before * sin;
+				final float ax = vx[i] + x, ay = vy[i] + y, az = vz[i] + z;
+				places[k] = Float.floatToRawIntBits(ax) & 0xFFFFFFFFL | (long) Float.floatToRawIntBits(ay) << 32;
+				places[k + 1] = Float.floatToRawIntBits(az) & 0xFFFFFFFFL;
+				final float[] q = projection.project(ax, ay, az, p);
+				final float depth = q[2];
+				distances[i] = (int) depth - middle;
+				if (depth >= 50)
+				{
+					flatX[i] = q[0] / depth;
+					flatY[i] = q[1] / depth;
+				}
+				else
+				{
+					flatX[i] = BEHIND;
+					behind = true;
+				}
 			}
-			ax += x;
-			ay += y;
-			az += z;
-			places[i * 2] = Float.floatToIntBits(ax) & 0xFFFFFFFFL | (long) Float.floatToIntBits(ay) << 32;
-			places[i * 2 + 1] = Float.floatToIntBits(az) & 0xFFFFFFFFL;
-			if (projection == null)
+		}
+		else
+		{
+			final float sin = Perspective.SINEF[orientation], cos = Perspective.COSINEF[orientation];
+			for (int i = 0, k = 0; i < n; i++, k += 2)
 			{
-				continue;
+				final float ox = vx[i], oz = vz[i];
+				final float ax = oz * sin + ox * cos + x, ay = vy[i] + y, az = oz * cos - ox * sin + z;
+				places[k] = Float.floatToRawIntBits(ax) & 0xFFFFFFFFL | (long) Float.floatToRawIntBits(ay) << 32;
+				places[k + 1] = Float.floatToRawIntBits(az) & 0xFFFFFFFFL;
+				final float[] q = projection.project(ax, ay, az, p);
+				final float depth = q[2];
+				distances[i] = (int) depth - middle;
+				if (depth >= 50)
+				{
+					flatX[i] = q[0] / depth;
+					flatY[i] = q[1] / depth;
+				}
+				else
+				{
+					flatX[i] = BEHIND;
+					behind = true;
+				}
 			}
-			final float[] q = projection.project(ax, ay, az, p);
-			final float depth = q[2];
-			distances[i] = (int) depth - middle;
-			if (depth >= 50)
-			{
-				flatX[i] = q[0] / depth;
-				flatY[i] = q[1] / depth;
-			}
-			else
-			{
-				flatX[i] = BEHIND;
-			}
-			behind |= flatX[i] == BEHIND;
 		}
 		this.behind = behind;
 	}
@@ -145,33 +184,58 @@ final class FaceSorter
 	{
 		final int faces = Math.min(model.getFaceCount(), MOST_FACES), radius = model.getRadius();
 		final int[] a = model.getFaceIndices1(), b = model.getFaceIndices2(), c = model.getFaceIndices3(), color3 = model.getFaceColors3();
-		final int[] facing = this.facing, depth = this.depth;
+		final int[] facing = this.facing, depth = this.depth, distances = this.distances;
+		final float[] flatX = this.flatX, flatY = this.flatY;
 		int n = 0;
-		for (int f = 0; f < faces; f++)
+		if (!behind)
 		{
-			if (color3[f] == -2)
+			for (int f = 0; f < faces; f++)
 			{
-				continue;
+				if (color3[f] == -2)
+				{
+					continue;
+				}
+				final int i = a[f], j = b[f], k = c[f];
+				final float ax = flatX[i], bx = flatX[j], cx = flatX[k], by = flatY[j];
+				final int side = Float.floatToRawIntBits((ax - bx) * (flatY[k] - by) - (cx - bx) * (flatY[i] - by));
+				facing[n] = f;
+				depth[n] = radius + (distances[i] + distances[j] + distances[k]) / 3;
+				// About half of them do, in no order a processor could guess, so without an if: 1 where side is above 0
+				n += (side - 1 | side) >>> 31 ^ 1;
 			}
-			final int i = a[f], j = b[f], k = c[f];
-			final float ax = flatX[i], bx = flatX[j], cx = flatX[k], by = flatY[j];
-			final int side = Float.floatToRawIntBits((ax - bx) * (flatY[k] - by) - (cx - bx) * (flatY[i] - by));
-			facing[n] = f;
-			depth[n] = radius + (distances[i] + distances[j] + distances[k]) / 3;
-			// About half of them do, in no order a processor could guess, so without an if: 1 where side is above 0
-			n += (side - 1 | side) >>> 31 ^ 1;
-			if (behind && (ax == BEHIND || bx == BEHIND || cx == BEHIND) && (n == 0 || facing[n - 1] != f))
+		}
+		else
+		{
+			for (int f = 0; f < faces; f++)
 			{
-				n++;
+				if (color3[f] == -2)
+				{
+					continue;
+				}
+				final int i = a[f], j = b[f], k = c[f];
+				final float ax = flatX[i], bx = flatX[j], cx = flatX[k], by = flatY[j];
+				final int side = Float.floatToRawIntBits((ax - bx) * (flatY[k] - by) - (cx - bx) * (flatY[i] - by));
+				facing[n] = f;
+				depth[n] = radius + (distances[i] + distances[j] + distances[k]) / 3;
+				final int add = (side - 1 | side) >>> 31 ^ 1;
+				n += add;
+				if (add == 0 && (ax == BEHIND || bx == BEHIND || cx == BEHIND))
+				{
+					n++;
+				}
 			}
 		}
 		return n;
 	}
 
 	/** From far to near; at the same distance as they come. */
-	private int sort(int n)
+	private int sort(int n, boolean needFar)
 	{
-		final int[] at = this.at, depth = this.depth;
+		if (n == 0)
+		{
+			return 0;
+		}
+		final int[] at = this.at, depth = this.depth, facing = this.facing, order = this.order;
 		int near = MOST_DIAMETER, last = 0;
 		for (int i = 0; i < n; i++)
 		{
@@ -186,22 +250,31 @@ final class FaceSorter
 			at[d] = sum;
 			sum += here;
 		}
-		for (int i = 0; i < n; i++)
+		if (needFar)
 		{
-			final int d = depth[i], k = at[d]++;
-			order[k] = facing[i];
-			far[k] = d;
+			final int[] far = this.far;
+			for (int i = 0; i < n; i++)
+			{
+				final int d = depth[i], k = at[d]++;
+				order[k] = facing[i];
+				far[k] = d;
+			}
 		}
-		if (n > 0)
+		else
 		{
-			Arrays.fill(at, near, last + 1, 0);
+			for (int i = 0; i < n; i++)
+			{
+				order[at[depth[i]]++] = facing[i];
+			}
 		}
+		Arrays.fill(at, near, last + 1, 0);
 		return n;
 	}
 
 	/** The game's own rules: 0 to 9 one after another, 10 and 11 as soon as they are farther away than some of those on average. */
 	private int[] byPriority(byte[] priorities, int n)
 	{
+		final int[] count = this.count, end = this.end, sum = this.sum, order = this.order, far = this.far, grouped = this.grouped;
 		Arrays.fill(count, 0);
 		Arrays.fill(sum, 0);
 		for (int i = 0; i < n; i++)
@@ -215,6 +288,16 @@ final class FaceSorter
 			end[p] = k;
 			k += count[p];
 		}
+		if (count[10] == 0 && count[11] == 0)
+		{
+			for (int i = 0; i < n; i++)
+			{
+				final int f = order[i];
+				grouped[end[priorities[f]]++] = f;
+			}
+			return grouped;
+		}
+		final int[] groupedFar = this.groupedFar, sorted = this.sorted;
 		for (int i = 0; i < n; i++)
 		{
 			final int f = order[i], k = end[priorities[f]]++;
@@ -246,34 +329,244 @@ final class FaceSorter
 		return both == 0 ? 0 : (sum[p] + sum[q]) / both;
 	}
 
+	private void writePlain(Model model, int orientation, int cameraX, int cameraY, int cameraZ, IntBuffer opaque)
+	{
+		final int faces = model.getFaceCount();
+		final int[] a = model.getFaceIndices1(), b = model.getFaceIndices2(), c = model.getFaceIndices3();
+		final int[] color1 = model.getFaceColors1(), color2 = model.getFaceColors2(), color3 = model.getFaceColors3();
+		final byte[] bias = model.getFaceBias(), textureFaces = model.getTextureFaces();
+		final short[] textures = model.getFaceTextures();
+		final byte amount = model.getOverrideAmount();
+		final int most = faces * 3 * CORNER / 4;
+		if (opaque.remaining() < most)
+		{
+			throw new IllegalStateException("no room for " + faces + " faces");
+		}
+		final long firstOpaque = MemoryUtil.memAddress(opaque);
+		long toOpaque = firstOpaque;
+		final long[] places = this.places;
+		if (amount <= 0 && textureFaces == null && textures == null && bias == null)
+		{
+			for (int f = 0; f < faces; f++)
+			{
+				int three = color3[f];
+				if (three == -2)
+				{
+					continue;
+				}
+				final int one = color1[f];
+				int two = color2[f];
+				if (three == -1)
+				{
+					two = three = one;
+				}
+				putTri(toOpaque, places, a[f] << 1, b[f] << 1, c[f] << 1, one, two, three, 0L, SECOND, THIRD);
+				toOpaque += 3 * CORNER;
+			}
+		}
+		else
+		{
+			final byte hue = model.getOverrideHue(), saturation = model.getOverrideSaturation(), luminance = model.getOverrideLuminance();
+			if (textureFaces != null)
+			{
+				prepareTextures(model, textureFaces, orientation, cameraX, cameraY, cameraZ);
+			}
+			for (int f = 0; f < faces; f++)
+			{
+				int three = color3[f];
+				if (three == -2)
+				{
+					continue;
+				}
+				int one = color1[f], two = color2[f];
+				if (three == -1)
+				{
+					two = three = one;
+				}
+				final int texture = textures == null ? 0 : textures[f] + 1;
+				if (amount > 0 && texture == 0)
+				{
+					one = tinted(one, hue, saturation, luminance, amount);
+					two = tinted(two, hue, saturation, luminance, amount);
+					three = tinted(three, hue, saturation, luminance, amount);
+				}
+				final int more = bias == null ? 0 : (bias[f] & 255) << 16;
+				long uv1 = texture & 0xFFFF, uv2 = uv1 | SECOND, uv3 = uv1 | THIRD;
+				if (textureFaces != null && textureFaces[f] != -1)
+				{
+					corners.face(f);
+					uv2 = uv1 | uv(1);
+					uv3 = uv1 | uv(2);
+					uv1 |= uv(0);
+				}
+				putTri(toOpaque, places, a[f] << 1, b[f] << 1, c[f] << 1, more | one, more | two, more | three, uv1, uv2, uv3);
+				toOpaque += 3 * CORNER;
+			}
+		}
+		opaque.position(opaque.position() + (int) (toOpaque - firstOpaque >> 2));
+	}
+
+	private void prepareTextures(Model model, byte[] textureFaces, int orientation, int cameraX, int cameraY, int cameraZ)
+	{
+		if (orientation != 0)
+		{
+			final int back = 2048 - orientation & 2047, sin = Perspective.SINE[back], cos = Perspective.COSINE[back], before = cameraX;
+			cameraX = cameraZ * sin + before * cos >> 16;
+			cameraZ = cameraZ * cos - before * sin >> 16;
+		}
+		corners.model(model, textureFaces, cameraX, cameraY, cameraZ);
+	}
+
 	/** clear is null if all go to the same place. */
 	private void write(Model model, int[] order, int n, int orientation, int cameraX, int cameraY, int cameraZ, IntBuffer opaque, IntBuffer clear)
 	{
-		final int[] a = model.getFaceIndices1(), b = model.getFaceIndices2(), c = model.getFaceIndices3();
-		final int[] color1 = model.getFaceColors1(), color2 = model.getFaceColors2(), color3 = model.getFaceColors3();
-		final byte[] transparencies = clear == null ? null : model.getFaceTransparencies(), bias = model.getFaceBias(), textureFaces = model.getTextureFaces();
-		final short[] textures = model.getFaceTextures();
-		final byte ofModel = clear == null ? 0 : model.getTransparency(), amount = model.getOverrideAmount();
-		final byte hue = model.getOverrideHue(), saturation = model.getOverrideSaturation(), luminance = model.getOverrideLuminance();
-		if (textureFaces != null)
-		{
-			if (orientation != 0)
-			{
-				final int back = 2048 - orientation & 2047, sin = Perspective.SINE[back], cos = Perspective.COSINE[back], before = cameraX;
-				cameraX = cameraZ * sin + before * cos >> 16;
-				cameraZ = cameraZ * cos - before * sin >> 16;
-			}
-			corners.model(model, textureFaces, cameraX, cameraY, cameraZ);
-		}
 		// Straight into the graphics card's buffers, which could overflow only if the GPU plugin has not made room
 		final int most = n * 3 * CORNER / 4;
 		if (opaque.remaining() < most || clear != null && clear.remaining() < most)
 		{
 			throw new IllegalStateException("no room for " + n + " faces");
 		}
+		final int[] a = model.getFaceIndices1(), b = model.getFaceIndices2(), c = model.getFaceIndices3();
+		final int[] color1 = model.getFaceColors1(), color2 = model.getFaceColors2(), color3 = model.getFaceColors3();
+		final byte[] transparencies = clear == null ? null : model.getFaceTransparencies(), bias = model.getFaceBias(), textureFaces = model.getTextureFaces();
+		final short[] textures = model.getFaceTextures();
+		final byte ofModel = clear == null ? 0 : model.getTransparency(), amount = model.getOverrideAmount();
 		final long firstOpaque = MemoryUtil.memAddress(opaque), firstClear = clear == null ? 0 : MemoryUtil.memAddress(clear);
-		long toOpaque = firstOpaque, toClear = firstClear;
+
+		if (amount <= 0 && ofModel == 0 && textureFaces == null)
+		{
+			if (textures == null && transparencies == null && bias == null)
+			{
+				writeSimple(order, n, a, b, c, color1, color2, color3, firstOpaque, firstClear, opaque, clear);
+			}
+			else if (transparencies == null)
+			{
+				writeNoTrans(order, n, a, b, c, color1, color2, color3, textures, bias, firstOpaque, firstClear, opaque, clear);
+			}
+			else
+			{
+				writeWithTrans(order, n, a, b, c, color1, color2, color3, textures, transparencies, bias, firstOpaque, firstClear, opaque, clear);
+			}
+			return;
+		}
+		writeGeneral(model, order, n, orientation, cameraX, cameraY, cameraZ, a, b, c, color1, color2, color3,
+			textures, transparencies, bias, textureFaces, ofModel, amount, firstOpaque, firstClear, opaque, clear);
+	}
+
+	private void writeSimple(int[] order, int n, int[] a, int[] b, int[] c, int[] color1, int[] color2, int[] color3,
+		long firstOpaque, long firstClear, IntBuffer opaque, IntBuffer clear)
+	{
 		final long[] places = this.places;
+		long toOpaque = firstOpaque, toClear = firstClear;
+		for (int i = 0; i < n; i++)
+		{
+			final int f = order[i];
+			final int one = color1[f];
+			int two = color2[f], three = color3[f];
+			if (three == -1)
+			{
+				two = three = one;
+			}
+			final long to;
+			if (clear == null || (one & 0xFF000000) == 0)
+			{
+				to = toOpaque;
+				toOpaque += 3 * CORNER;
+			}
+			else
+			{
+				to = toClear;
+				toClear += 3 * CORNER;
+			}
+			putTri(to, places, a[f] << 1, b[f] << 1, c[f] << 1, one, two, three, 0L, SECOND, THIRD);
+		}
+		opaque.position(opaque.position() + (int) (toOpaque - firstOpaque >> 2));
+		if (clear != null)
+		{
+			clear.position(clear.position() + (int) (toClear - firstClear >> 2));
+		}
+	}
+
+	private void writeNoTrans(int[] order, int n, int[] a, int[] b, int[] c, int[] color1, int[] color2, int[] color3,
+		short[] textures, byte[] bias, long firstOpaque, long firstClear, IntBuffer opaque, IntBuffer clear)
+	{
+		final long[] places = this.places;
+		long toOpaque = firstOpaque, toClear = firstClear;
+		for (int i = 0; i < n; i++)
+		{
+			final int f = order[i];
+			final int one = color1[f];
+			int two = color2[f], three = color3[f];
+			if (three == -1)
+			{
+				two = three = one;
+			}
+			final int more = bias == null ? 0 : (bias[f] & 255) << 16;
+			final long uv1 = textures == null ? 0L : textures[f] + 1 & 0xFFFF;
+			final long to;
+			if (clear == null || (one & 0xFF000000) == 0)
+			{
+				to = toOpaque;
+				toOpaque += 3 * CORNER;
+			}
+			else
+			{
+				to = toClear;
+				toClear += 3 * CORNER;
+			}
+			putTri(to, places, a[f] << 1, b[f] << 1, c[f] << 1, more | one, more | two, more | three, uv1, uv1 | SECOND, uv1 | THIRD);
+		}
+		opaque.position(opaque.position() + (int) (toOpaque - firstOpaque >> 2));
+		if (clear != null)
+		{
+			clear.position(clear.position() + (int) (toClear - firstClear >> 2));
+		}
+	}
+
+	private void writeWithTrans(int[] order, int n, int[] a, int[] b, int[] c, int[] color1, int[] color2, int[] color3,
+		short[] textures, byte[] transparencies, byte[] bias, long firstOpaque, long firstClear, IntBuffer opaque, IntBuffer clear)
+	{
+		final long[] places = this.places;
+		long toOpaque = firstOpaque, toClear = firstClear;
+		for (int i = 0; i < n; i++)
+		{
+			final int f = order[i];
+			final int one = color1[f];
+			int two = color2[f], three = color3[f];
+			if (three == -1)
+			{
+				two = three = one;
+			}
+			final int more = (transparencies[f] & 255) << 24 | (bias == null ? 0 : (bias[f] & 255) << 16);
+			final long uv1 = textures == null ? 0L : textures[f] + 1 & 0xFFFF;
+			final long to;
+			if (((more | one) & 0xFF000000) == 0)
+			{
+				to = toOpaque;
+				toOpaque += 3 * CORNER;
+			}
+			else
+			{
+				to = toClear;
+				toClear += 3 * CORNER;
+			}
+			putTri(to, places, a[f] << 1, b[f] << 1, c[f] << 1, more | one, more | two, more | three, uv1, uv1 | SECOND, uv1 | THIRD);
+		}
+		opaque.position(opaque.position() + (int) (toOpaque - firstOpaque >> 2));
+		clear.position(clear.position() + (int) (toClear - firstClear >> 2));
+	}
+
+	private void writeGeneral(Model model, int[] order, int n, int orientation, int cameraX, int cameraY, int cameraZ,
+		int[] a, int[] b, int[] c, int[] color1, int[] color2, int[] color3, short[] textures, byte[] transparencies, byte[] bias,
+		byte[] textureFaces, byte ofModel, byte amount, long firstOpaque, long firstClear, IntBuffer opaque, IntBuffer clear)
+	{
+		final byte hue = model.getOverrideHue(), saturation = model.getOverrideSaturation(), luminance = model.getOverrideLuminance();
+		if (textureFaces != null)
+		{
+			prepareTextures(model, textureFaces, orientation, cameraX, cameraY, cameraZ);
+		}
+		final long[] places = this.places;
+		long toOpaque = firstOpaque, toClear = firstClear;
 		for (int i = 0; i < n; i++)
 		{
 			final int f = order[i];
@@ -315,9 +608,7 @@ final class FaceSorter
 				to = toClear;
 				toClear += 3 * CORNER;
 			}
-			corner(to, places, a[f] * 2, more | one, uv1);
-			corner(to + CORNER, places, b[f] * 2, more | two, uv2);
-			corner(to + 2 * CORNER, places, c[f] * 2, more | three, uv3);
+			putTri(to, places, a[f] << 1, b[f] << 1, c[f] << 1, more | one, more | two, more | three, uv1, uv2, uv3);
 		}
 		opaque.position(opaque.position() + (int) (toOpaque - firstOpaque >> 2));
 		if (clear != null)
@@ -326,11 +617,17 @@ final class FaceSorter
 		}
 	}
 
-	private static void corner(long to, long[] places, int k, int color, long uv)
+	private static void putTri(long to, long[] places, int ka, int kb, int kc, int c1, int c2, int c3, long uv1, long uv2, long uv3)
 	{
-		MemoryUtil.memPutLong(to, places[k]);
-		MemoryUtil.memPutLong(to + 8, places[k + 1] | (long) color << 32);
-		MemoryUtil.memPutLong(to + 16, uv);
+		MemoryUtil.memPutLong(to, places[ka]);
+		MemoryUtil.memPutLong(to + 8, places[ka + 1] | (long) c1 << 32);
+		MemoryUtil.memPutLong(to + 16, uv1);
+		MemoryUtil.memPutLong(to + CORNER, places[kb]);
+		MemoryUtil.memPutLong(to + CORNER + 8, places[kb + 1] | (long) c2 << 32);
+		MemoryUtil.memPutLong(to + CORNER + 16, uv2);
+		MemoryUtil.memPutLong(to + 2 * CORNER, places[kc]);
+		MemoryUtil.memPutLong(to + 2 * CORNER + 8, places[kc + 1] | (long) c3 << 32);
+		MemoryUtil.memPutLong(to + 2 * CORNER + 16, uv3);
 	}
 
 	private long uv(int corner)

@@ -7,8 +7,10 @@ flat in vec4 shade;
 out vec4 color;
 //COLORBLIND
 void main() {
-  // What of this pixel each letter pixel covers: sharp at every size, and no jumps when it moves
-  vec2 t = texel - 0.5, f = clamp((fract(t) - 0.5) * max(scale, 1.0) + 0.5, 0.0, 1.0);
+  // Subpixel spacing: 0.5 at NVIDIA 16x MSAA (2x2 supersampled), 1.0 at <=8x MSAA.
+  // Scaling the box filter per subpixel avoids 1.5x double-blurring at 16x MSAA while keeping smooth motion.
+  vec2 step = clamp(abs(vec2(dFdx(gl_FragCoord.x), dFdy(gl_FragCoord.y))), 0.5, 1.0);
+  vec2 t = texel - 0.5, f = clamp((fract(t) - 0.5) * max(vec2(scale) / step, vec2(1.0)) + 0.5, 0.0, 1.0);
   vec2 cover = texture(letters, (floor(t) + 0.5 + f) / size).rg;
   float a = cover.r + cover.g * (1.0 - cover.r);
   if (a == 0.0) discard;

@@ -31,10 +31,24 @@ public class Ground
 		return plane < Constants.MAX_Z - 1 && (settings[1][x + offset][y + offset] & BRIDGE) != 0 ? plane + 1 : plane;
 	}
 
+	/** Bridge level for a tile corner (which may lie on the far east/north edge x == wide or y == deep). */
+	int levelClamped(int plane, int x, int y)
+	{
+		final int cx = Math.max(0, Math.min(x + offset, settings[1].length - 1));
+		final int cy = Math.max(0, Math.min(y + offset, settings[1][0].length - 1));
+		return plane < Constants.MAX_Z - 1 && (settings[1][cx][cy] & BRIDGE) != 0 ? plane + 1 : plane;
+	}
+
 	/** Whether the tile and its four corners are there. */
 	boolean has(int x, int y)
 	{
 		return x + offset >= 0 && y + offset >= 0 && x + offset < settings[1].length && y + offset < settings[1][0].length;
+	}
+
+	/** Whether the tile corner (including the far east/north edge of the map or boat) is there. */
+	boolean hasCorner(int x, int y)
+	{
+		return x + offset >= 0 && y + offset >= 0 && x + offset <= settings[1].length && y + offset <= settings[1][0].length;
 	}
 
 	/** Of the corner south-west of tile x, y. */

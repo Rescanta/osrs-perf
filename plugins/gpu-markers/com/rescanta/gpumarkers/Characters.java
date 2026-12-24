@@ -17,6 +17,7 @@ import net.runelite.api.Scene;
 import net.runelite.api.TileObject;
 import net.runelite.api.WorldView;
 import net.runelite.api.hooks.DrawCallbacks;
+import net.runelite.client.callback.RenderCallbackManager;
 
 /**
  * Hands players, NPCs and animated objects to the GPU plugin's buffers as its own drawTemp and drawDynamic do, only that
@@ -32,7 +33,7 @@ final class Characters
 	/** The GPU plugin's insides. Constant, so that a call costs as much as from within. */
 	private static final class Gpu
 	{
-		static final MethodHandle CONTEXT, DRAWS, CALLBACKS, THREADS, OPAQUE, CLEAR, ROOM, BUFFER, INTS, NAME, RANGE,
+		static final MethodHandle CONTEXT, ROOT, CALLBACKS, THREADS, OPAQUE, CLEAR, ROOM, BUFFER, INTS, NAME, RANGE,
 			PROJECTION, CAMERA_X, CAMERA_Y, CAMERA_Z, MAX_LEVEL, ZONES, ADD;
 
 		static
@@ -44,10 +45,8 @@ final class Characters
 					thread = Class.forName(gpu + "GpuPlugin$RenderThread"), list = Class.forName(gpu + "VAOList"), vao = Class.forName(gpu + "VAO"),
 					vbo = Class.forName(gpu + "VBO"), zone = Class.forName(gpu + "Zone");
 				CONTEXT = method(plugin, "context", Scene.class).asType(MethodType.methodType(Object.class, Object.class, Scene.class));
-				final Field callbacks = plugin.getDeclaredField("renderCallbackManager");
-				CALLBACKS = field(callbacks, Object.class);
-				DRAWS = method(callbacks.getType(), "drawObject", Scene.class, TileObject.class)
-					.asType(MethodType.methodType(boolean.class, Object.class, Scene.class, TileObject.class));
+				ROOT = field(plugin.getDeclaredField("root"), Object.class);
+				CALLBACKS = field(plugin.getDeclaredField("renderCallbackManager"), RenderCallbackManager.class);
 				THREADS = field(plugin.getDeclaredField("rts"), Object[].class);
 				OPAQUE = field(thread.getDeclaredField("vaoO"), Object.class);
 				CLEAR = field(thread.getDeclaredField("vaoA"), Object.class);
@@ -92,9 +91,22 @@ final class Characters
 		}
 	}
 
+	private static final class Cached
+	{
+		final DrawCallbacks gpu;
+		final RenderCallbackManager callbacks;
+
+		Cached(DrawCallbacks gpu, RenderCallbackManager callbacks)
+		{
+			this.gpu = gpu;
+			this.callbacks = callbacks;
+		}
+	}
+
 	/** The client thread's, then one for each of the GPU plugin's own threads, which draw animated objects. */
 	private final FaceSorter[] sorters = new FaceSorter[1 + 16];
 	private final AtomicInteger wrong = new AtomicInteger();
+	private volatile Cached cached;
 
 	/** Whether this fits the GPU plugin that runs. */
 	static boolean possible()
@@ -141,8 +153,16 @@ final class Characters
 		}
 		try
 		{
-			final Object context = (Object) Gpu.CONTEXT.invokeExact((Object) gpu, scene);
-			if (context == null || !(boolean) Gpu.DRAWS.invokeExact((Object) Gpu.CALLBACKS.invokeExact((Object) gpu), scene, object))
+			final Object context = scene.getWorldViewId() == WorldView.TOPLEVEL
+				? (Object) Gpu.ROOT.invokeExact((Object) gpu)
+				: (Object) Gpu.CONTEXT.invokeExact((Object) gpu, scene);
+			Cached c = this.cached;
+			if (c == null || c.gpu != gpu)
+			{
+				c = new Cached(gpu, (RenderCallbackManager) Gpu.CALLBACKS.invokeExact((Object) gpu));
+				this.cached = c;
+			}
+			if (context == null || !c.callbacks.drawObject(scene, object))
 			{
 				return true;
 			}

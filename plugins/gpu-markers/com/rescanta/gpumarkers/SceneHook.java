@@ -115,7 +115,7 @@ public class SceneHook implements DrawCallbacks
 	private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 	/** Stays set after unhooking: a map may still be loading on its own thread. */
 	private volatile DrawCallbacks gpu;
-	private boolean hooked;
+	private boolean hooked, pendingUnhook;
 	/** Null with RuneLite's own GPU plugin. */
 	private volatile HdScene hd;
 	/** Set from the start of a frame until its marks on the main map are due. */
@@ -128,6 +128,11 @@ public class SceneHook implements DrawCallbacks
 	/** The caller has to call check() once a frame or more from then on. */
 	public void add(Listener listener)
 	{
+		if (pendingUnhook && client.getDrawCallbacks() == this)
+		{
+			pendingUnhook = false;
+			hooked = true;
+		}
 		check();
 		if (hooked)
 		{
@@ -143,10 +148,38 @@ public class SceneHook implements DrawCallbacks
 		{
 			if (active())
 			{
-				client.setDrawCallbacks(gpu);
-				log.info("Unhooked");
+				unhookSafely();
 			}
 			hooked = false;
+		}
+	}
+
+	/** Avoids calling setDrawCallbacks during LOADING, which triggers a 10 s deadlock in 117 HD. */
+	private void unhookSafely()
+	{
+		if (client.getGameState() == GameState.LOADING)
+		{
+			pendingUnhook = true;
+			log.info("Deferring unhook until map finishes loading");
+		}
+		else
+		{
+			client.setDrawCallbacks(gpu);
+			pendingUnhook = false;
+			log.info("Unhooked");
+		}
+	}
+
+	private void finishPendingUnhook()
+	{
+		if (pendingUnhook && client.getGameState() != GameState.LOADING)
+		{
+			pendingUnhook = false;
+			if (listeners.isEmpty() && client.getDrawCallbacks() == this)
+			{
+				client.setDrawCallbacks(gpu);
+				log.info("Unhooked after map load");
+			}
 		}
 	}
 
@@ -175,6 +208,7 @@ public class SceneHook implements DrawCallbacks
 	/** Gets in front of the GPU plugin if it has (re)started. It sets the callbacks itself on every start and stop. */
 	public void check()
 	{
+		finishPendingUnhook();
 		final DrawCallbacks now = client.getDrawCallbacks();
 		if (now == this)
 		{
@@ -244,7 +278,7 @@ public class SceneHook implements DrawCallbacks
 		void with(HdScene hd) throws Throwable;
 	}
 
-	/** If something is not as expected after all, 117 HD goes on alone. */
+	/** If something is not as expected after all, 117 HD goes on alone. RuneLite's own GPU plugin still gets our marks. */
 	private void hd(Hd what)
 	{
 		try
@@ -255,10 +289,10 @@ public class SceneHook implements DrawCallbacks
 		{
 			log.error("117 HD is different from what was expected, staying out", t);
 			strange = gpu;
+			// At once, even while a map loads: without the rest of 117 HD's insides nothing here may draw into it any more
 			client.setDrawCallbacks(gpu);
 			hooked = false;
 			hd = null;
-			each(l -> l.failed(t));
 		}
 	}
 
@@ -317,6 +351,7 @@ public class SceneHook implements DrawCallbacks
 		float cameraX, float cameraY, float cameraZ, float cameraPitch, float cameraYaw,
 		int minLevel, int level, int maxLevel, Set<Integer> hideRoofIds)
 	{
+		finishPendingUnhook();
 		final Tap t = tap;
 		if (t != null)
 		{
@@ -343,6 +378,10 @@ public class SceneHook implements DrawCallbacks
 					final HdScene.Water water = h.water();
 					each(l -> l.camera(matrix, at, water));
 				});
+				if (hd == null)
+				{
+					return;
+				}
 			}
 			for (Listener l : listeners)
 			{

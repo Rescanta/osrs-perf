@@ -183,17 +183,28 @@ final class RadiusTiles extends Takeover
 	@Override
 	void moving(Layer to, float scale)
 	{
-		if (!to.view().isTopLevel())
+		if (!to.view().isTopLevel() || !interaction.included && !hunt.included && !attack.included)
 		{
 			return;
 		}
-		for (Object m : markers())
+		final Collection<?> all = markers();
+		if (all.isEmpty())
 		{
-			if (!(boolean) get(shown, m) || !interaction.on(m) && !hunt.on(m) && !attack.on(m))
+			return;
+		}
+		for (Object m : all)
+		{
+			if (!(boolean) get(shown, m))
+			{
+				continue;
+			}
+			final boolean doInter = interaction.on(m), doHunt = hunt.on(m), doAttack = attack.on(m);
+			if (!doInter && !doHunt && !doAttack)
 			{
 				continue;
 			}
 			final int id = (int) get(npcId, m);
+			final boolean cut = doAttack && melee(m);
 			for (NPC npc : to.view().npcs())
 			{
 				if (npc.getId() != id || (boolean) call(exclude, from, npc))
@@ -202,9 +213,18 @@ final class RadiusTiles extends Takeover
 				}
 				final WorldPoint p = npc.getWorldLocation();
 				final int size = npc.getComposition().getSize();
-				square(to, p, m, interaction, size, false, scale);
-				square(to, p, m, hunt, 1, false, scale);
-				square(to, p, m, attack, size, melee(m), scale);
+				if (doInter)
+				{
+					square(to, p, m, interaction, size, false, scale);
+				}
+				if (doHunt)
+				{
+					square(to, p, m, hunt, 1, false, scale);
+				}
+				if (doAttack)
+				{
+					square(to, p, m, attack, size, cut, scale);
+				}
 			}
 		}
 	}

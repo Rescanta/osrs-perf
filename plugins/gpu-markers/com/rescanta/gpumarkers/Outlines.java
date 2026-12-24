@@ -18,6 +18,7 @@ import net.runelite.api.TileObject;
 import net.runelite.api.WallObject;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import org.lwjgl.system.MemoryUtil;
 
 /**
  * Characters and objects with a line around them. Characters' models are copied when the game hands them to the GPU
@@ -36,12 +37,18 @@ public final class Outlines
 		private int color, hullLine, hullFill, boxLine, boxFill, boxLineMouse, boxFillMouse;
 		private float width, feather, hullWidth, boxWidth;
 
+		void reset()
+		{
+			color = hullLine = hullFill = boxLine = boxFill = boxLineMouse = boxFillMouse = 0;
+			width = feather = hullWidth = boxWidth = 0;
+		}
+
 		/** Feather from 0 to 4 is how much of the width fades out, as in ModelOutlineRenderer. */
 		public Look outline(int argb, float width, float feather)
 		{
 			color = argb;
 			this.width = argb >>> 24 <= Network.INVISIBLE ? 0 : width;
-			this.feather = feather / 4 * (width - 0.5f);
+			this.feather = Math.max(0, Math.min(4, feather)) / 4 * Math.max(0, width - 0.5f);
 			return this;
 		}
 
@@ -67,6 +74,8 @@ public final class Outlines
 	}
 
 	private final Map<Renderable, Look> wanted = new IdentityHashMap<>();
+	private Look[] lookPool = new Look[32];
+	private int poolUsed;
 
 	/** Of the characters drawn in this frame, in passes: where their triangles end, and what the shader wants to know. */
 	private int count;
@@ -74,7 +83,8 @@ public final class Outlines
 	private float[] low = new float[PASS * 3], high = new float[PASS * 3], colors = new float[PASS * 4], fills = new float[PASS * 4],
 		looks = new float[PASS * 2];
 
-	private int[] corners = new int[4096], triangles = new int[8192];
+	private IntBuffer directCorners = allocate(4096), directTriangles = allocate(8192);
+	private long cornersAddr = MemoryUtil.memAddress(directCorners), trianglesAddr = MemoryUtil.memAddress(directTriangles);
 	private int cornersUsed, trianglesUsed;
 
 	private final Hull hull = new Hull();
@@ -88,7 +98,6 @@ public final class Outlines
 	private float cameraX, cameraY, cameraZ;
 	/** Of the interface, where the screen goes from -1 to 1. */
 	private float pixelX, pixelY, mouseX, mouseY;
-	private IntBuffer direct = allocate(8192);
 
 	private static IntBuffer allocate(int ints)
 	{
@@ -109,6 +118,7 @@ public final class Outlines
 		this.cameraZ = cameraZ;
 		above.clear();
 		wanted.clear();
+		poolUsed = 0;
 		count = cornersUsed = trianglesUsed = 0;
 	}
 
@@ -128,14 +138,33 @@ public final class Outlines
 	/** A player or NPC, if the game draws it in this frame. */
 	public Look character(Renderable character)
 	{
-		return wanted.computeIfAbsent(character, c -> new Look());
+		Look look = wanted.get(character);
+		if (look == null)
+		{
+			if (poolUsed == lookPool.length)
+			{
+				lookPool = Arrays.copyOf(lookPool, lookPool.length * 2);
+			}
+			look = lookPool[poolUsed];
+			if (look == null)
+			{
+				look = lookPool[poolUsed] = new Look();
+			}
+			else
+			{
+				look.reset();
+			}
+			poolUsed++;
+			wanted.put(character, look);
+		}
+		return look;
 	}
 
 	/** One the game does not draw, on the ground at this height. */
 	void hidden(Actor character, int height, Look look)
 	{
 		final LocalPoint at = character.getLocalLocation();
-		model(look, character, character.getCurrentOrientation(), at.getX(), height, at.getY());
+		model(look, character, character.getCurrentOrientation(), at.getX(), height, at.getY(), true);
 	}
 
 	public WorldView view()
@@ -148,13 +177,13 @@ public final class Outlines
 		return !wanted.isEmpty();
 	}
 
-	/** The game hands over a character. */
+	/** The game hands over a character (already passed scene culling). */
 	void character(Renderable r, Model m, int orient, int x, int y, int z)
 	{
 		final Look look = wanted.get(r);
 		if (look != null)
 		{
-			model(look, m, orient, x, y, z);
+			model(look, m, orient, x, y, z, false);
 		}
 	}
 
@@ -164,51 +193,78 @@ public final class Outlines
 		final int x = o.getX(), y = o.getY(), z = o.getZ();
 		if (o instanceof GameObject)
 		{
-			model(look, ((GameObject) o).getRenderable(), ((GameObject) o).getModelOrientation(), x, z, y);
+			model(look, ((GameObject) o).getRenderable(), ((GameObject) o).getModelOrientation(), x, z, y, true);
 		}
 		else if (o instanceof GroundObject)
 		{
-			model(look, ((GroundObject) o).getRenderable(), 0, x, z, y);
+			model(look, ((GroundObject) o).getRenderable(), 0, x, z, y, true);
 		}
 		else if (o instanceof WallObject)
 		{
-			model(look, ((WallObject) o).getRenderable1(), 0, x, z, y);
-			model(look, ((WallObject) o).getRenderable2(), 0, x, z, y);
+			model(look, ((WallObject) o).getRenderable1(), 0, x, z, y, true);
+			model(look, ((WallObject) o).getRenderable2(), 0, x, z, y, true);
 		}
 		else if (o instanceof DecorativeObject)
 		{
 			final DecorativeObject d = (DecorativeObject) o;
-			model(look, d.getRenderable(), 0, x + d.getXOffset(), z, y + d.getYOffset());
-			model(look, d.getRenderable2(), 0, x + d.getXOffset2(), z, y + d.getYOffset2());
+			model(look, d.getRenderable(), 0, x + d.getXOffset(), z, y + d.getYOffset(), true);
+			model(look, d.getRenderable2(), 0, x + d.getXOffset2(), z, y + d.getYOffset2(), true);
 		}
 	}
 
-	private void model(Look look, Renderable r, int orient, int x, int y, int z)
+	private void model(Look look, Renderable r, int orient, int x, int y, int z, boolean preCull)
 	{
 		final Model m = r == null ? null : r instanceof Model ? (Model) r : r.getModel();
 		if (m != null)
 		{
-			model(look, m, orient, x, y - r.getAnimationHeightOffset(), z);
+			model(look, m, orient, x, y - r.getAnimationHeightOffset(), z, preCull);
 		}
 	}
 
-	private void model(Look look, Model m, int orient, int x, int y, int z)
+	private void model(Look look, Model m, int orient, int x, int y, int z, boolean preCull)
 	{
-		if (away(look, m, orient, x, y, z))
+		final boolean wantHull = look.hullWidth > 0 || look.hullFill != 0;
+		final boolean wantOutline = look.width > 0;
+		final boolean wantBox = look.boxLine != 0 || look.boxFill != 0;
+		if (!wantHull && !wantOutline && !wantBox)
+		{
+			return;
+		}
+		if (preCull && away(look, m, orient, x, y, z))
 		{
 			return;
 		}
 		final int vertices = m.getVerticesCount();
+		if (vertices == 0)
+		{
+			return;
+		}
+		// Fast fused single-pass for outline-only (no placed[] buffer, no getAABB vertex scan)
+		if (wantOutline && !wantHull && !wantBox)
+		{
+			outlineDirect(look, m, vertices, orient, x, y, z, !preCull);
+			return;
+		}
+		// Fast fused single-pass for hull-only (projects directly to Hull, only transforms surviving hull corners)
+		if (wantHull && !wantOutline && !wantBox)
+		{
+			hullDirect(look, m, vertices, orient, x, y, z);
+			return;
+		}
+		if (!preCull && away(look, m, orient, x, y, z))
+		{
+			return;
+		}
 		place(m, vertices, orient, x, y, z);
-		if (look.hullWidth > 0 || look.hullFill != 0)
+		if (wantHull)
 		{
 			hull(look, vertices);
 		}
-		if (look.width > 0)
+		if (wantOutline)
 		{
 			outline(look, m, vertices);
 		}
-		if (look.boxLine != 0 || look.boxFill != 0)
+		if (wantBox)
 		{
 			clickbox(look, m, vertices, orient, x, y, z);
 		}
@@ -218,6 +274,11 @@ public final class Outlines
 	private boolean away(Look look, Model m, int orient, int x, int y, int z)
 	{
 		box(m.getAABB(orient), x, y, z);
+		return boxAway(look);
+	}
+
+	private boolean boxAway(Look look)
+	{
 		float left = Float.MAX_VALUE, right = -left, low = left, high = -left;
 		int behind = 0;
 		for (int i = 0; i < 8; i++)
@@ -233,6 +294,18 @@ public final class Outlines
 		}
 		final float more = 2 * (CLICK_RADIUS + Math.max(look.width, Math.max(look.hullWidth, look.boxWidth)));
 		return behind == 8 || behind == 0 && (left > 1 + more * pixelX || right < -1 - more * pixelX || low > 1 + more * pixelY || high < -1 - more * pixelY);
+	}
+
+	private boolean boundsAway(Look look, float x0, float y0, float z0, float x1, float y1, float z1)
+	{
+		final float[] b = box;
+		for (int i = 0; i < 8; i++)
+		{
+			b[i * 3] = (i & 1) == 0 ? x0 : x1;
+			b[i * 3 + 1] = (i & 2) == 0 ? y0 : y1;
+			b[i * 3 + 2] = (i & 4) == 0 ? z0 : z1;
+		}
+		return boxAway(look);
 	}
 
 	private void box(AABB around, int x, int y, int z)
@@ -294,6 +367,94 @@ public final class Outlines
 		}
 	}
 
+	/** Single-pass hull: composes model->clip matrix once, projects directly into Hull, transforms only surviving hull vertices. */
+	private void hullDirect(Look look, Model m, int vertices, int orient, int x, int y, int z)
+	{
+		final float sin = orient == 0 ? 0 : Perspective.SINEF[orient], cos = orient == 0 ? 1 : Perspective.COSINEF[orient];
+		final float[] v = matrix, b = boat;
+		// World columns for model (vx, vy, vz) and origin relative to camera
+		final float r00, r01, r02, r10, r11, r12, r20, r21, r22, tx, ty, tz;
+		if (b == null)
+		{
+			r00 = cos;  r01 = 0; r02 = sin;
+			r10 = 0;    r11 = 1; r12 = 0;
+			r20 = -sin; r21 = 0; r22 = cos;
+			tx = x - cameraX; ty = y - cameraY; tz = z - cameraZ;
+		}
+		else
+		{
+			r00 = b[0] * cos - b[8] * sin; r01 = b[4]; r02 = b[0] * sin + b[8] * cos;
+			r10 = b[1] * cos - b[9] * sin; r11 = b[5]; r12 = b[1] * sin + b[9] * cos;
+			r20 = b[2] * cos - b[10] * sin; r21 = b[6]; r22 = b[2] * sin + b[10] * cos;
+			tx = b[0] * x + b[4] * y + b[8] * z + b[12] - cameraX;
+			ty = b[1] * x + b[5] * y + b[9] * z + b[13] - cameraY;
+			tz = b[2] * x + b[6] * y + b[10] * z + b[14] - cameraZ;
+		}
+		final float cx = v[0] * r00 + v[4] * r10 + v[8] * r20;
+		final float cy = v[0] * r01 + v[4] * r11 + v[8] * r21;
+		final float cz = v[0] * r02 + v[4] * r12 + v[8] * r22;
+		final float ox = v[0] * tx + v[4] * ty + v[8] * tz;
+		final float ux = v[1] * r00 + v[5] * r10 + v[9] * r20;
+		final float uy = v[1] * r01 + v[5] * r11 + v[9] * r21;
+		final float uz = v[1] * r02 + v[5] * r12 + v[9] * r22;
+		final float oy = v[1] * tx + v[5] * ty + v[9] * tz;
+		final float wx = v[3] * r00 + v[7] * r10 + v[11] * r20;
+		final float wy = v[3] * r01 + v[7] * r11 + v[11] * r21;
+		final float wz = v[3] * r02 + v[7] * r12 + v[11] * r22;
+		final float ow = v[3] * tx + v[7] * ty + v[11] * tz;
+
+		final float[] vx = m.getVerticesX(), vy = m.getVerticesY(), vz = m.getVerticesZ();
+		hull.start(vertices);
+		float left = Float.MAX_VALUE, right = -left, low = left, high = -left;
+		int inFront = 0;
+		for (int i = 0; i < vertices; i++)
+		{
+			final float x0 = vx[i], y0 = vy[i], z0 = vz[i];
+			final float w = wx * x0 + wy * y0 + wz * z0 + ow;
+			if (w >= 50)
+			{
+				final float fx = (cx * x0 + cy * y0 + cz * z0 + ox) / w;
+				final float fy = (ux * x0 + uy * y0 + uz * z0 + oy) / w;
+				hull.add(fx, fy, i);
+				left = Math.min(left, fx);
+				right = Math.max(right, fx);
+				low = Math.min(low, fy);
+				high = Math.max(high, fy);
+				inFront++;
+			}
+		}
+		if (inFront < 3)
+		{
+			return;
+		}
+		final float more = 2 * (CLICK_RADIUS + look.hullWidth);
+		if (inFront == vertices && (left > 1 + more * pixelX || right < -1 - more * pixelX || low > 1 + more * pixelY || high < -1 - more * pixelY))
+		{
+			return;
+		}
+		final int n = hull.close();
+		if (n == 0)
+		{
+			return;
+		}
+		final int[] at = hull.points();
+		final float wx0 = tx + cameraX, wy0 = ty + cameraY, wz0 = tz + cameraZ;
+		if (placed.length < n * 3)
+		{
+			placed = new float[n * 6];
+		}
+		final float[] p = placed;
+		for (int i = 0, k = 0; i < n; i++)
+		{
+			final int vi = at[i];
+			final float x0 = vx[vi], y0 = vy[vi], z0 = vz[vi];
+			p[k++] = r00 * x0 + r01 * y0 + r02 * z0 + wx0;
+			p[k++] = r10 * x0 + r11 * y0 + r12 * z0 + wy0;
+			p[k++] = r20 * x0 + r21 * y0 + r22 * z0 + wz0;
+		}
+		emitHull(look, n, null);
+	}
+
 	private void hull(Look look, int vertices)
 	{
 		if (flat.length < vertices * 2)
@@ -309,16 +470,23 @@ public final class Outlines
 			}
 		}
 		final int n = hull.close();
-		final int[] at = hull.points();
+		if (n > 0)
+		{
+			emitHull(look, n, hull.points());
+		}
+	}
+
+	private void emitHull(Look look, int n, int[] at)
+	{
 		if (look.hullFill >>> 24 > Network.INVISIBLE)
 		{
 			// Two triangles a piece, all from the first point
 			for (int i = 1; i < n - 1; i += 2)
 			{
-				point(0, at[i]);
-				point(1, at[0]);
-				point(2, at[i + 1]);
-				point(3, at[Math.min(i + 2, n - 1)]);
+				point(0, at == null ? i : at[i]);
+				point(1, at == null ? 0 : at[0]);
+				point(2, at == null ? i + 1 : at[i + 1]);
+				point(3, at == null ? Math.min(i + 2, n - 1) : at[Math.min(i + 2, n - 1)]);
 				above.fill(points[0], points[1], points[2], points[3], look.hullFill);
 			}
 		}
@@ -327,10 +495,10 @@ public final class Outlines
 			final float half = look.hullWidth / 2;
 			for (int i = 0; i < n; i++)
 			{
-				point(0, at[i]);
-				point(1, at[(i + 1) % n]);
-				point(2, at[(i + n - 1) % n]);
-				point(3, at[(i + 2) % n]);
+				point(0, at == null ? i : at[i]);
+				point(1, at == null ? (i + 1) % n : at[(i + 1) % n]);
+				point(2, at == null ? (i + n - 1) % n : at[(i + n - 1) % n]);
+				point(3, at == null ? (i + 2) % n : at[(i + 2) % n]);
 				above.half(points[0], points[1], points[2], points[3], true, half, half, half, look.hullLine);
 				above.half(points[0], points[1], points[2], points[3], false, half, half, half, look.hullLine);
 			}
@@ -344,50 +512,166 @@ public final class Outlines
 		System.arraycopy(placed, vertex * 3, points[which], 0, 3);
 	}
 
-	private void outline(Look look, Model m, int vertices)
+	/** Single-pass outline: transforms vertices straight into the direct GPU upload buffer and culls by tight AABB. */
+	private void outlineDirect(Look look, Model m, int vertices, int orient, int x, int y, int z, boolean cullTight)
 	{
-		final int faces = m.getFaceCount(), bits = BOTH << count % PASS, first = cornersUsed / 4;
+		final int faces = m.getFaceCount(), bits = BOTH << count % PASS, first = cornersUsed >> 2;
+		final int prevCorners = cornersUsed;
 		room(vertices, faces);
-		final float[] p = placed;
+		final float[] vx = m.getVerticesX(), vy = m.getVerticesY(), vz = m.getVerticesZ();
+		final float[] b = boat;
+		long dst = cornersAddr + ((long) cornersUsed << 2);
 		float x0 = Float.MAX_VALUE, y0 = x0, z0 = x0, x1 = -x0, y1 = -x0, z1 = -x0;
-		for (int i = 0; i < vertices; i++)
-		{
-			final float px = p[i * 3], py = p[i * 3 + 1], pz = p[i * 3 + 2];
-			corner(px, py, pz, bits);
-			x0 = Math.min(x0, px);
-			y0 = Math.min(y0, py);
-			z0 = Math.min(z0, pz);
-			x1 = Math.max(x1, px);
-			y1 = Math.max(y1, py);
-			z1 = Math.max(z1, pz);
-		}
 
-		final int[] a = m.getFaceIndices1(), b = m.getFaceIndices2(), c = m.getFaceIndices3(), color3 = m.getFaceColors3();
-		final byte[] clear = m.getFaceTransparencies();
-		int k = trianglesUsed;
-		for (int i = 0; i < faces; i++)
+		if (b == null)
 		{
-			if (color3[i] != -2 && (clear == null || (clear[i] & 255) < 254))
+			if (orient == 0)
 			{
-				triangles[k++] = first + a[i];
-				triangles[k++] = first + b[i];
-				triangles[k++] = first + c[i];
+				for (int i = 0; i < vertices; i++)
+				{
+					final float px = vx[i] + x, py = vy[i] + y, pz = vz[i] + z;
+					MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+					MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+					MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+					MemoryUtil.memPutInt(dst + 12, bits);
+					dst += 16;
+					x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+					x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+				}
+			}
+			else
+			{
+				final float sin = Perspective.SINEF[orient], cos = Perspective.COSINEF[orient];
+				for (int i = 0; i < vertices; i++)
+				{
+					final float ox = vx[i], oz = vz[i];
+					final float px = oz * sin + ox * cos + x, py = vy[i] + y, pz = oz * cos - ox * sin + z;
+					MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+					MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+					MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+					MemoryUtil.memPutInt(dst + 12, bits);
+					dst += 16;
+					x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+					x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+				}
 			}
 		}
-		trianglesUsed = k;
+		else
+		{
+			final float sin = orient == 0 ? 0 : Perspective.SINEF[orient], cos = orient == 0 ? 1 : Perspective.COSINEF[orient];
+			final float r00 = b[0] * cos - b[8] * sin, r01 = b[4], r02 = b[0] * sin + b[8] * cos;
+			final float r10 = b[1] * cos - b[9] * sin, r11 = b[5], r12 = b[1] * sin + b[9] * cos;
+			final float r20 = b[2] * cos - b[10] * sin, r21 = b[6], r22 = b[2] * sin + b[10] * cos;
+			final float tx = b[0] * x + b[4] * y + b[8] * z + b[12];
+			final float ty = b[1] * x + b[5] * y + b[9] * z + b[13];
+			final float tz = b[2] * x + b[6] * y + b[10] * z + b[14];
+			for (int i = 0; i < vertices; i++)
+			{
+				final float ox = vx[i], oy = vy[i], oz = vz[i];
+				final float px = r00 * ox + r01 * oy + r02 * oz + tx;
+				final float py = r10 * ox + r11 * oy + r12 * oz + ty;
+				final float pz = r20 * ox + r21 * oy + r22 * oz + tz;
+				MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+				MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+				MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+				MemoryUtil.memPutInt(dst + 12, bits);
+				dst += 16;
+				x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+				x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+			}
+		}
+		if (cullTight && boundsAway(look, x0, y0, z0, x1, y1, z1))
+		{
+			cornersUsed = prevCorners;
+			return;
+		}
+		cornersUsed = prevCorners + vertices * 4;
+		emitOutlineTriangles(m, faces, first);
 		done(x0, y0, z0, x1, y1, z1, look.color, 0, look.width, look.feather);
+	}
+
+	private void outline(Look look, Model m, int vertices)
+	{
+		final int faces = m.getFaceCount(), bits = BOTH << count % PASS, first = cornersUsed >> 2;
+		room(vertices, faces);
+		final float[] p = placed;
+		long dst = cornersAddr + ((long) cornersUsed << 2);
+		float x0 = Float.MAX_VALUE, y0 = x0, z0 = x0, x1 = -x0, y1 = -x0, z1 = -x0;
+		for (int i = 0, k = 0; i < vertices; i++, k += 3)
+		{
+			final float px = p[k], py = p[k + 1], pz = p[k + 2];
+			MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+			MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+			MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+			MemoryUtil.memPutInt(dst + 12, bits);
+			dst += 16;
+			x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+			x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+		}
+		cornersUsed += vertices * 4;
+		emitOutlineTriangles(m, faces, first);
+		done(x0, y0, z0, x1, y1, z1, look.color, 0, look.width, look.feather);
+	}
+
+	private void emitOutlineTriangles(Model m, int faces, int first)
+	{
+		final int[] a = m.getFaceIndices1(), b = m.getFaceIndices2(), c = m.getFaceIndices3(), color3 = m.getFaceColors3();
+		final byte[] clear = m.getFaceTransparencies();
+		long dst = trianglesAddr + ((long) trianglesUsed << 2);
+		final long start = dst;
+		if (clear == null)
+		{
+			for (int i = 0; i < faces; i++)
+			{
+				if (color3[i] != -2)
+				{
+					MemoryUtil.memPutInt(dst, first + a[i]);
+					MemoryUtil.memPutInt(dst + 4, first + b[i]);
+					MemoryUtil.memPutInt(dst + 8, first + c[i]);
+					dst += 12;
+				}
+			}
+		}
+		else
+		{
+			for (int i = 0; i < faces; i++)
+			{
+				if (color3[i] != -2 && (clear[i] & 255) < 254)
+				{
+					MemoryUtil.memPutInt(dst, first + a[i]);
+					MemoryUtil.memPutInt(dst + 4, first + b[i]);
+					MemoryUtil.memPutInt(dst + 8, first + c[i]);
+					dst += 12;
+				}
+			}
+		}
+		trianglesUsed += (int) (dst - start >> 2);
 	}
 
 	/** For one more, with so many corners and triangles. */
 	private void room(int moreCorners, int moreTriangles)
 	{
-		if (corners.length < cornersUsed + moreCorners * 4)
+		if (directCorners.capacity() < cornersUsed + moreCorners * 4)
 		{
-			corners = Arrays.copyOf(corners, (cornersUsed + moreCorners * 4) * 2);
+			final IntBuffer grown = allocate((cornersUsed + moreCorners * 4) * 2);
+			final long nextAddr = MemoryUtil.memAddress(grown);
+			if (cornersUsed > 0)
+			{
+				MemoryUtil.memCopy(cornersAddr, nextAddr, (long) cornersUsed << 2);
+			}
+			directCorners = grown;
+			cornersAddr = nextAddr;
 		}
-		if (triangles.length < trianglesUsed + moreTriangles * 3)
+		if (directTriangles.capacity() < trianglesUsed + moreTriangles * 3)
 		{
-			triangles = Arrays.copyOf(triangles, (trianglesUsed + moreTriangles * 3) * 2);
+			final IntBuffer grown = allocate((trianglesUsed + moreTriangles * 3) * 2);
+			final long nextAddr = MemoryUtil.memAddress(grown);
+			if (trianglesUsed > 0)
+			{
+				MemoryUtil.memCopy(trianglesAddr, nextAddr, (long) trianglesUsed << 2);
+			}
+			directTriangles = grown;
+			trianglesAddr = nextAddr;
 		}
 		if (count == ends.length)
 		{
@@ -402,10 +686,21 @@ public final class Outlines
 
 	private void corner(float x, float y, float z, int bits)
 	{
-		corners[cornersUsed++] = Float.floatToRawIntBits(x);
-		corners[cornersUsed++] = Float.floatToRawIntBits(y);
-		corners[cornersUsed++] = Float.floatToRawIntBits(z);
-		corners[cornersUsed++] = bits;
+		final long dst = cornersAddr + ((long) cornersUsed << 2);
+		MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(x));
+		MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(y));
+		MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(z));
+		MemoryUtil.memPutInt(dst + 12, bits);
+		cornersUsed += 4;
+	}
+
+	private void tri(int i0, int i1, int i2)
+	{
+		final long dst = trianglesAddr + ((long) trianglesUsed << 2);
+		MemoryUtil.memPutInt(dst, i0);
+		MemoryUtil.memPutInt(dst + 4, i1);
+		MemoryUtil.memPutInt(dst + 8, i2);
+		trianglesUsed += 3;
 	}
 
 	/** The box around it, and what the shader wants to know. */
@@ -468,7 +763,7 @@ public final class Outlines
 		final boolean whole = m.useBoundingBox();
 		final int faces = whole ? 0 : m.getFaceCount(), slot = count % PASS;
 		room(sides + faces * 4, sides - 2 + faces * 2);
-		int first = cornersUsed / 4;
+		int first = cornersUsed >> 2;
 		for (int i = 0; i < sides; i++)
 		{
 			final int at = order[i] * 3;
@@ -476,9 +771,7 @@ public final class Outlines
 		}
 		for (int i = 1; i < sides - 1; i++)
 		{
-			triangles[trianglesUsed++] = first;
-			triangles[trianglesUsed++] = first + i;
-			triangles[trianglesUsed++] = first + i + 1;
+			tri(first, first + i, first + i + 1);
 		}
 
 		if (!whole)
@@ -505,17 +798,13 @@ public final class Outlines
 				// Not for a NaN either: a corner is behind the camera
 				if (color3[i] != -2 && left < 1 && right > -1 && low < 1 && high > -1)
 				{
-					first = cornersUsed / 4;
+					first = cornersUsed >> 2;
 					rectangleCorner(left, low, 1 << slot);
 					rectangleCorner(right, low, 1 << slot);
 					rectangleCorner(left, high, 1 << slot);
 					rectangleCorner(right, high, 1 << slot);
-					for (int k = 0; k < 2; k++)
-					{
-						triangles[trianglesUsed++] = first + k;
-						triangles[trianglesUsed++] = first + k + 1;
-						triangles[trianglesUsed++] = first + k + 2;
-					}
+					tri(first, first + 1, first + 2);
+					tri(first + 1, first + 2, first + 3);
 					hit |= mouseX >= left && mouseX <= right && mouseY >= low && mouseY <= high;
 				}
 			}
@@ -566,55 +855,41 @@ public final class Outlines
 		return before == 0 ? 0 : ends[before - 1];
 	}
 
-	private IntBuffer direct(int[] data, int length)
-	{
-		if (direct.capacity() < length)
-		{
-			direct = allocate(data.length);
-		}
-		direct.clear();
-		direct.put(data, 0, length).flip();
-		return direct;
-	}
-
-	/** Four ints each: x, height, y as floats, and the bit. Good until the next call of this or triangles(). */
+	/** Four ints each: x, height, y as floats, and the bit. */
 	IntBuffer corners()
 	{
-		return direct(corners, cornersUsed);
+		directCorners.clear().limit(cornersUsed);
+		return directCorners;
 	}
 
 	IntBuffer triangles()
 	{
-		return direct(triangles, trianglesUsed);
+		directTriangles.clear().limit(trianglesUsed);
+		return directTriangles;
 	}
 
-	private static float[] pass(float[] all, int size, int first, int count)
+	float[] lowData()
 	{
-		return Arrays.copyOfRange(all, first * size, (first + count) * size);
+		return low;
 	}
 
-	float[] low(int first, int count)
+	float[] highData()
 	{
-		return pass(low, 3, first, count);
+		return high;
 	}
 
-	float[] high(int first, int count)
+	float[] colorsData()
 	{
-		return pass(high, 3, first, count);
+		return colors;
 	}
 
-	float[] colors(int first, int count)
+	float[] fillsData()
 	{
-		return pass(colors, 4, first, count);
+		return fills;
 	}
 
-	float[] fills(int first, int count)
+	float[] looksData()
 	{
-		return pass(fills, 4, first, count);
-	}
-
-	float[] looks(int first, int count)
-	{
-		return pass(looks, 2, first, count);
+		return looks;
 	}
 }

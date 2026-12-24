@@ -8,6 +8,7 @@ uniform vec4 fills[16];
 uniform vec2 looks[16];  // width, and how much of it fades out
 
 flat out uint bits;
+flat out uint bit16;
 flat out vec4 shade;
 flat out vec4 inner;
 flat out vec2 look;
@@ -15,6 +16,7 @@ flat out vec2 look;
 void main() {
   int n = gl_InstanceID;
   bits = 0x10001u << uint(n);
+  bit16 = 1u << uint(n);
   shade = colors[n];
   inner = fills[n];
   look = looks[n];

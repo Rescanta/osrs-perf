@@ -14,6 +14,7 @@ final class Pieces
 	static final float END = -1;
 
 	private ByteBuffer buffer = allocate(256);
+	private ByteBuffer view = buffer.duplicate().order(ByteOrder.nativeOrder());
 
 	private static ByteBuffer allocate(int pieces)
 	{
@@ -38,6 +39,7 @@ final class Pieces
 			buffer.flip();
 			more.put(buffer);
 			buffer = more;
+			view = buffer.duplicate().order(ByteOrder.nativeOrder());
 		}
 	}
 
@@ -73,8 +75,7 @@ final class Pieces
 
 	ByteBuffer finished()
 	{
-		final ByteBuffer b = buffer.duplicate().order(ByteOrder.nativeOrder());
-		b.flip();
-		return b;
+		view.clear().limit(buffer.position());
+		return view;
 	}
 }

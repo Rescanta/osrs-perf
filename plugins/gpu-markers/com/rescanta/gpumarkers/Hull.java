@@ -12,6 +12,7 @@ final class Hull
 
 	private int[] chain = new int[256];
 	private final int[] far = new int[8];
+	private final float[] eax = new float[8], eay = new float[8], edx = new float[8], edy = new float[8];
 
 	void start(int most)
 	{
@@ -41,41 +42,70 @@ final class Hull
 	/** Fills points() and returns how many there are; 0 if there is no shape. */
 	int close()
 	{
+		final int count = this.count;
 		if (count < 3)
 		{
 			return 0;
 		}
+		final float[] x = this.x, y = this.y;
 		// Most points lie well inside the eight outermost ones, and are out right away
-		Arrays.fill(far, 0);
+		float minX = x[0], maxX = minX, minY = y[0], maxY = minY;
+		float minSum = minX + minY, maxSum = minSum, minDiff = minX - minY, maxDiff = minDiff;
+		int f0 = 0, f1 = 0, f2 = 0, f3 = 0, f4 = 0, f5 = 0, f6 = 0, f7 = 0;
 		for (int i = 1; i < count; i++)
 		{
-			final float px = x[i], py = y[i];
-			far[0] = px < x[far[0]] ? i : far[0];
-			far[1] = px + py < x[far[1]] + y[far[1]] ? i : far[1];
-			far[2] = py < y[far[2]] ? i : far[2];
-			far[3] = px - py > x[far[3]] - y[far[3]] ? i : far[3];
-			far[4] = px > x[far[4]] ? i : far[4];
-			far[5] = px + py > x[far[5]] + y[far[5]] ? i : far[5];
-			far[6] = py > y[far[6]] ? i : far[6];
-			far[7] = px - py < x[far[7]] - y[far[7]] ? i : far[7];
+			final float px = x[i], py = y[i], sum = px + py, diff = px - py;
+			if (px < minX) { minX = px; f0 = i; }
+			if (sum < minSum) { minSum = sum; f1 = i; }
+			if (py < minY) { minY = py; f2 = i; }
+			if (diff > maxDiff) { maxDiff = diff; f3 = i; }
+			if (px > maxX) { maxX = px; f4 = i; }
+			if (sum > maxSum) { maxSum = sum; f5 = i; }
+			if (py > maxY) { maxY = py; f6 = i; }
+			if (diff < minDiff) { minDiff = diff; f7 = i; }
 		}
+		final int[] far = this.far;
+		far[0] = f0; far[1] = f1; far[2] = f2; far[3] = f3;
+		far[4] = f4; far[5] = f5; far[6] = f6; far[7] = f7;
+
+		// Precompute the non-degenerate octagon edges once outside the vertex loop
+		final float[] eax = this.eax, eay = this.eay, edx = this.edx, edy = this.edy;
+		int edges = 0;
+		for (int k = 0; k < 8; k++)
+		{
+			final int a = far[k], b = far[k + 1 & 7];
+			if (a != b)
+			{
+				eax[edges] = x[a];
+				eay[edges] = y[a];
+				edx[edges] = x[b] - x[a];
+				edy[edges] = y[b] - y[a];
+				edges++;
+			}
+		}
+
 		int n = 0;
+		long[] order = this.order;
 		for (int i = 0; i < count; i++)
 		{
+			final float px = x[i], py = y[i];
 			boolean inside = true;
-			for (int k = 0; k < 8 && inside; k++)
+			for (int e = 0; e < edges; e++)
 			{
-				final int a = far[k], b = far[k + 1 & 7];
-				inside = a == b || turn(a, b, i) > 0;
+				if (edx[e] * (py - eay[e]) - edy[e] * (px - eax[e]) <= 0)
+				{
+					inside = false;
+					break;
+				}
 			}
 			if (!inside)
 			{
 				if (n == order.length)
 				{
-					order = Arrays.copyOf(order, n * 2);
+					order = this.order = Arrays.copyOf(order, n * 2);
 				}
 				// By x, as an int in the same order
-				final int bits = Float.floatToRawIntBits(x[i] + 0f);
+				final int bits = Float.floatToRawIntBits(px + 0f);
 				order[n++] = (long) (bits ^ bits >> 31 & 0x7FFFFFFF) << 32 | i;
 			}
 		}
