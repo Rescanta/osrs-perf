@@ -36,7 +36,8 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
 | `frames.bin` | big endian, 20 bytes a frame: long start (epoch us), int time to next frame (us), int client thread CPU (us), int bytes it allocated |
 | `events.csv` | epoch us, kind (`state`, `tick`, `region`, `focus`), value |
 | `scripts.csv` | per frame with 3 ms or more of game scripts: epoch us, total us, then the longest as id:us:runs |
-| `load.csv` | per second, in cores: total, client, t3, obs, desktop, other; time the client waited for a CPU; MHz, heat, GPU |
+| `load.csv` | per second, in cores: total, client, t3, obs, desktop, other; time the client waited for a CPU; MHz, heat, GPU, PCIe generation of its link |
+| `link-drop-<time>.txt` | only when the card's link got stuck: what ran in the 90 s before, processes, system log. Has command lines in it, so keep it private |
 | `client.jfr` | the profile, at most 1 GB, written when the client closes |
 | `jfr/` | profile chunks while it runs; the report uses them after a crash |
 
@@ -57,6 +58,8 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
   Markers showed 1 ms a frame and cost 2. Confirm with the plugin off.
 - The normal launcher blocks attaching (`-XX:+DisableAttachMechanism`), so profile the dev client.
 - GPU plugin zone and scene upload lines are missing from recorded sessions (DEBUG only).
+- `gpu_link` 1 in `load.csv` with the card busy: its PCIe link is stuck at the slowest speed, which halves the FPS. Nothing measured then counts. `report.py` warns. `sample-load.py` shows a notification and writes `link-drop-<time>.txt`.
+  Restarting the client brings it back, the cause is not known. Healthy, the card is busy 2-3 ms a frame, stuck 9-13
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,
   and can stop RuneLite's own classes there from loading. Use reflection for package-private things.
 - Jagex's classes are obfuscated and their names change with each game update.

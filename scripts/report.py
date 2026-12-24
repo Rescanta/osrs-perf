@@ -142,6 +142,12 @@ if load:
               f'  GPU {avg("gpu_pct"):.0f}% busy at {avg("gpu_mhz"):.0f} MHz, CPU {avg("cpu_c"):.0f} C, '
               f'client threads kept waiting for a CPU {100 * avg("client_waited"):.1f}% of the time')
 
+# At full clock the link should be at its best; without work both go down
+slow = [r for r in load if r.get('gpu_link') == '1' and num(r['gpu_mhz']) >= 1500]
+if len(slow) > 10:
+    print(f'\nWARNING: for {len(slow) / 60:.1f} min, from {datetime.fromtimestamp(num(slow[0]["epoch"])):%H:%M:%S}, the graphics card was busy but '
+          'connected at PCIe 1.\n  That alone halves the FPS: do not compare this time. Restarting the client brings it back. Why is not known: see link-drop-*.txt')
+
 jfr = [p for p in [d + '/client.jfr'] if os.path.exists(p) and os.path.getsize(p)]
 # After a crash the finished chunks are still in the repository
 jfr = jfr or sorted(p for p in glob.glob(d + '/jfr/**/*.jfr', recursive=True) if os.path.getsize(p))
