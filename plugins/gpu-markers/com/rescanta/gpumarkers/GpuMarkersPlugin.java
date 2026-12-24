@@ -1,0 +1,515 @@
+package com.rescanta.gpumarkers;
+
+import com.google.inject.Provides;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import javax.inject.Inject;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.WorldView;
+import net.runelite.api.events.BeforeRender;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.WorldViewLoaded;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.RuneLiteConfig;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
+import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.game.NpcUtil;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.PluginManager;
+import net.runelite.client.plugins.agility.AgilityConfig;
+import net.runelite.client.plugins.fishing.FishingConfig;
+import net.runelite.client.plugins.gpu.GpuPluginConfig;
+import net.runelite.client.plugins.grounditems.GroundItemsConfig;
+import net.runelite.client.plugins.groundmarkers.GroundMarkerConfig;
+import net.runelite.client.plugins.objectindicators.ObjectIndicatorsConfig;
+import net.runelite.client.plugins.tileindicators.TileIndicatorsConfig;
+import net.runelite.client.ui.overlay.Overlay;
+import net.runelite.client.ui.overlay.OverlayManager;
+
+/**
+ * Lets the graphics card draw the marks of other plugins, inside the 3D scene: worked out once, sharp, steady
+ * and behind characters. Marking and settings stay with those plugins; only their overlays are put aside, and
+ * they come back when this plugin or the GPU plugin is turned off.
+ */
+@Slf4j
+@PluginDescriptor(
+	name = "GPU Markers",
+	description = "Draws marked tiles and lines with the graphics card, for more FPS. Needs RuneLite's GPU plugin",
+	tags = {"tiles", "ground", "lines", "npc", "performance", "fps"},
+	conflicts = "Fast Ground Markers",
+	enabledByDefault = false
+)
+public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
+{
+	@Inject
+	private Client client;
+
+	@Inject
+	private ClientThread clientThread;
+
+	@Inject
+	private ConfigManager configManager;
+
+	@Inject
+	private RuneLiteConfig runeLiteConfig;
+
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private PluginManager pluginManager;
+
+	@Inject
+	private NpcUtil npcUtil;
+
+	@Inject
+	private GpuMarkersConfig config;
+
+	@Inject
+	private SceneHook hook;
+
+	/** A plugin whose marks we can draw, and what we hold of it while we do. */
+	private static final class Held
+	{
+		private final Takeover marks;
+		private boolean on;
+		private final Set<Overlay> aside = Collections.newSetFromMap(new IdentityHashMap<>());
+		private Takeover.Mute mute;
+		/** Not built as we know it: leave it alone until it is started again. */
+		private Plugin strange;
+
+		private Held(Takeover marks)
+		{
+			this.marks = marks;
+		}
+	}
+
+	/** In the order they are drawn. */
+	private List<Held> held = List.of();
+	private MarkScene scene;
+	private volatile boolean running, broken;
+	private int plane;
+
+	@Provides
+	GpuMarkersConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(GpuMarkersConfig.class);
+	}
+
+	@Override
+	protected void startUp()
+	{
+		broken = false;
+		synchronized (this)
+		{
+			held = List.of(
+				new Held(new PackTiles()),
+				new Held(new GroundTiles(configManager.getConfig(GroundMarkerConfig.class))),
+				new Held(new LineTiles()),
+				new Held(new RadiusTiles(client, configManager)),
+				new Held(new IndicatorTiles(client, configManager.getConfig(TileIndicatorsConfig.class))),
+				new Held(new NpcMarks(client, npcUtil)),
+				new Held(new LarvaMarks(client)),
+				new Held(new ObjectMarks(configManager.getConfig(ObjectIndicatorsConfig.class))),
+				new Held(new AgilityMarks(client, configManager.getConfig(AgilityConfig.class))),
+				new Held(new RooftopMarks(client)),
+				new Held(new ItemMarks(client, configManager.getConfig(GroundItemsConfig.class))),
+				new Held(new FishingMarks(client, configManager.getConfig(FishingConfig.class))),
+				new Held(new SailingMarks(client)),
+				new Held(new BelowCharacters())
+			);
+		}
+		scene = new MarkScene(client, configManager.getConfig(GpuPluginConfig.class), () -> runeLiteConfig.dynamicOverlayFont().getFont(), this);
+		clientThread.invoke(() ->
+		{
+			running = true;
+			hook.add(scene);
+			hook.setFastCharacters(config.fastCharacters());
+			look();
+		});
+	}
+
+	@Override
+	protected void shutDown()
+	{
+		running = false;
+		// At once: a plugin starting right after this one may want the overlays
+		look();
+		clientThread.invoke(() ->
+		{
+			if (hook.active())
+			{
+				scene.free();
+			}
+			hook.remove(scene);
+		});
+	}
+
+	@Subscribe
+	public void onBeforeRender(BeforeRender event)
+	{
+		if (!running)
+		{
+			return;
+		}
+		final boolean before = hook.active();
+		hook.check();
+		if (before != hook.active())
+		{
+			look();
+		}
+		final WorldView wv = client.getTopLevelWorldView();
+		if (wv != null && wv.getPlane() != plane)
+		{
+			plane = wv.getPlane();
+			scene.changed();
+		}
+		check(false);
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick event)
+	{
+		if (running)
+		{
+			check(true);
+			again();
+		}
+	}
+
+	/** Some plugins add their overlay only where they are needed, and nobody tells. */
+	private synchronized void again()
+	{
+		for (Held h : held)
+		{
+			if (h.on)
+			{
+				try
+				{
+					take(h);
+				}
+				catch (ReflectiveOperationException | RuntimeException e)
+				{
+					strange(h, active(h.marks.plugin), e);
+				}
+			}
+		}
+	}
+
+	private void strange(Held h, Plugin from, Throwable why)
+	{
+		log.warn("Cannot draw for {}, leaving it alone", h.marks.plugin, why);
+		h.strange = from;
+		giveBack(h);
+	}
+
+	private synchronized void check(boolean tick)
+	{
+		each(marks ->
+		{
+			if (marks.changed(tick))
+			{
+				scene.changed();
+			}
+		});
+	}
+
+	/** A plugin that turns out to be different gets its overlay back; the others go on. */
+	private void each(Consumer<Takeover> what)
+	{
+		for (Held h : held)
+		{
+			if (h.on)
+			{
+				try
+				{
+					what.accept(h.marks);
+				}
+				catch (RuntimeException e)
+				{
+					strange(h, active(h.marks.plugin), e);
+				}
+			}
+		}
+	}
+
+	@Subscribe
+	public void onWorldViewLoaded(WorldViewLoaded event)
+	{
+		clientThread.invokeLater(this::reload);
+	}
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		clientThread.invokeLater(this::reload);
+	}
+
+	private void reload()
+	{
+		if (running)
+		{
+			again();
+			scene.changed();
+		}
+	}
+
+	@Subscribe
+	public void onPluginChanged(PluginChanged event)
+	{
+		clientThread.invokeLater(() ->
+		{
+			for (Held h : held)
+			{
+				if (h.strange == event.getPlugin())
+				{
+					h.strange = null;
+				}
+			}
+			look();
+		});
+	}
+
+	@Subscribe
+	public void onProfileChanged(ProfileChanged event)
+	{
+		clientThread.invokeLater(() ->
+		{
+			look();
+			settings(null);
+		});
+	}
+
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		clientThread.invokeLater(() ->
+		{
+			if (!running)
+			{
+				return;
+			}
+			switch (event.getGroup())
+			{
+				case GpuPluginConfig.GROUP:
+					scene.settingsChanged();
+					break;
+				case RuneLiteConfig.GROUP_NAME:
+					if ("fontType".equals(event.getKey()))
+					{
+						scene.settingsChanged();
+					}
+					break;
+				case GpuMarkersConfig.GROUP:
+					hook.setFastCharacters(config.fastCharacters());
+					look();
+					break;
+				default:
+					settings(event.getGroup());
+			}
+		});
+	}
+
+	/** Of one plugin, or all for null. */
+	private synchronized void settings(String group)
+	{
+		final boolean[] some = {false};
+		each(marks ->
+		{
+			if (group == null || marks.group.equals(group))
+			{
+				some[0] = true;
+				marks.settings();
+			}
+		});
+		if (some[0])
+		{
+			// They may have changed what is left to the overlays
+			look();
+		}
+	}
+
+	/** Puts aside the overlays whose marks we draw, and back those whose marks we do not. */
+	private synchronized void look()
+	{
+		final boolean on = running && !broken && hook.active();
+		for (Held h : held)
+		{
+			final Plugin from = on && h.marks.wanted(config) ? active(h.marks.plugin) : null;
+			if (from != null && from != h.strange)
+			{
+				try
+				{
+					if (!h.on)
+					{
+						h.marks.start(from);
+						h.marks.settings();
+						h.on = true;
+						log.info("Drawing for {}", from.getName());
+					}
+					take(h);
+				}
+				catch (ReflectiveOperationException | RuntimeException | LinkageError e)
+				{
+					strange(h, from, e);
+				}
+			}
+			else if (h.on)
+			{
+				giveBack(h);
+			}
+		}
+		if (scene != null)
+		{
+			scene.changed();
+		}
+	}
+
+	private Plugin active(String name)
+	{
+		for (Plugin p : pluginManager.getPlugins())
+		{
+			if (p.getClass().getName().equals(name) && pluginManager.isPluginActive(p))
+			{
+				return p;
+			}
+		}
+		return null;
+	}
+
+	/** Its overlay may be there again: the plugin adds it whenever it starts. */
+	private void take(Held h) throws ReflectiveOperationException
+	{
+		final Set<String> muted = h.marks.muted();
+		if (muted == null)
+		{
+			unmute(h);
+		}
+		else
+		{
+			h.aside.forEach(overlayManager::add);
+			h.aside.clear();
+		}
+		final Overlay[] found = {null};
+		overlayManager.removeIf(o ->
+		{
+			if (!h.marks.draws(o.getClass().getName()))
+			{
+				return false;
+			}
+			if (muted == null)
+			{
+				h.aside.add(o);
+				return true;
+			}
+			found[0] = o;
+			return false;
+		});
+		if (found[0] != null && (h.mute == null || !h.mute.on(found[0])))
+		{
+			unmute(h);
+			h.mute = new Takeover.Mute(found[0], muted);
+		}
+	}
+
+	private void giveBack(Held h)
+	{
+		final boolean was = h.on;
+		if (active(h.marks.plugin) != null)
+		{
+			for (Overlay o : h.aside)
+			{
+				if (h.marks.overlayThere(o))
+				{
+					overlayManager.add(o);
+				}
+			}
+		}
+		h.aside.clear();
+		h.on = false;
+		h.marks.stop();
+		unmute(h);
+		if (was)
+		{
+			log.info("No longer drawing for {}", h.marks.plugin);
+		}
+	}
+
+	private void unmute(Held h)
+	{
+		if (h.mute != null)
+		{
+			try
+			{
+				h.mute.undo();
+			}
+			catch (IllegalAccessException e)
+			{
+				throw new IllegalStateException(e);
+			}
+			h.mute = null;
+		}
+	}
+
+	// ---- what to draw
+
+	@Override
+	public Ground ground()
+	{
+		final WorldView wv = client.getTopLevelWorldView();
+		return wv == null || client.getGameState().getState() < GameState.LOADING.getState() ? null : Ground.of(wv);
+	}
+
+	@Override
+	public synchronized void still(Layer to)
+	{
+		final float scale = config.width() / 100f;
+		each(marks -> marks.still(to, scale));
+	}
+
+	@Override
+	public synchronized void moving(Layer to)
+	{
+		final float scale = config.width() / 100f;
+		if (to.view() != null)
+		{
+			each(marks -> marks.moving(to, scale));
+		}
+	}
+
+	@Override
+	public synchronized void outlines(Outlines to)
+	{
+		final float scale = config.width() / 100f;
+		each(marks -> marks.outlines(to, scale));
+	}
+
+	@Override
+	public int distance()
+	{
+		return config.distance();
+	}
+
+	@Override
+	public float labelSize()
+	{
+		return config.labelSize() / 100f;
+	}
+
+	@Override
+	public void failed()
+	{
+		broken = true;
+		look();
+	}
+}

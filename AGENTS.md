@@ -22,6 +22,17 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
 - `scripts/report.py`, `scripts/JfrFrames.java` - the report; `--help` lists the thresholds
 - `scripts/plugins.sh`, `PluginSwitch.java` - turn plugins on or off in the running dev client. `Name=on|off` is saved like a click in the
   plugin list; `--only` and `--stop` are not saved, and `--restore` undoes them
+- `scripts/reload.sh`, `Reload.java` - puts a new build of one of our plugins into the running dev client, without a restart. After GPU Markers reload the Scene Recorder too, or it
+  records nothing: it draws through the same hook
+- `scripts/com/rescanta/perf/SceneRecorderPlugin.java` - saves the 3D scene as the graphics card gets it, for `scene-replay/`. Off by default; its pictures contain the game chat, so
+  keep recordings private. `Boats.java` adds the boats, which are small maps of their own
+- `scene-replay/` - plays such a recording back off screen: `run.sh check` compares with the client's own pictures, `MAIN=com.rescanta.perf.MarksBench run.sh RECORDING OUT` measures
+  GPU Markers (time, wiggle, shared sides, outlines), `TakeoverBench` one plugin's marks against its own overlay,
+  `HdBench` the same marks through 117 HD's camera and command list (`run.sh RECORDING OUT 117HD.jar`), `BoatBench` marks on boats (with the jar both ways)
+- `plugins/gpu-markers/` - draws the marks of fourteen marker plugins with the graphics card. `SceneHook` stands in front of RuneLite's GPU plugin, `Takeover` is the base for one plugin
+  whose marks are drawn, `Layer` and `Outlines` take what is to be drawn. `Characters` and `FaceSorter` hand players, NPCs and animated objects to the GPU plugin in half its own time;
+  their result has to stay the same as `ModelUploader`'s, bit by bit. `HdScene` is the
+  way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water
 - `plugins/fast-ground-markers/` - takes over the drawing of RuneLite's Ground Markers
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
 - `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips
@@ -58,8 +69,14 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
   Markers showed 1 ms a frame and cost 2. Confirm with the plugin off.
 - The normal launcher blocks attaching (`-XX:+DisableAttachMechanism`), so profile the dev client.
 - GPU plugin zone and scene upload lines are missing from recorded sessions (DEBUG only).
+- Timing a few OpenGL calls alone misleads once they bind another framebuffer: the graphics card then finishes what it kept back of the scene (1.2 ms for an outline that adds
+  0.05). Time whole frames, taking turns with and without.
 - `gpu_link` 1 in `load.csv` with the card busy: its PCIe link is stuck at the slowest speed, which halves the FPS. Nothing measured then counts. `report.py` warns. `sample-load.py` shows a notification and writes `link-drop-<time>.txt`.
   Restarting the client brings it back, the cause is not known. Healthy, the card is busy 2-3 ms a frame, stuck 9-13
+- A replay test has nothing that shows its frames, so call `glFinish` every few frames, or the driver keeps the buffers of all of them. `Bench` stops a test at 5 GB, or when the computer
+  has less than 5 GB left: one without that froze it.
+- With an FPS cap, a client that waits longer between frames has slower slow frames. Compare without the cap.
+- NVIDIA runs the fragment shader 4 times a pixel at 16x antialiasing and halves `dFdx`: never take a line's width from `fwidth`.
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,
   and can stop RuneLite's own classes there from loading. Use reflection for package-private things.
 - Jagex's classes are obfuscated and their names change with each game update.

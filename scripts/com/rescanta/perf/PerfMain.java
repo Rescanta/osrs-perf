@@ -54,6 +54,8 @@ public class PerfMain
 		plugins.add(PerfRecorderPlugin.class);
 		plugins.add(com.rescanta.fastmarkers.FastGroundMarkersPlugin.class);
 		plugins.add(com.rescanta.chatredraws.FewerChatRedrawsPlugin.class);
+		plugins.add(com.rescanta.gpumarkers.GpuMarkersPlugin.class);
+		plugins.add(SceneRecorderPlugin.class);
 		// Patched copy. RuneLite then skips the one from the plugin hub
 		plugins.add(com.github.ldavid432.cleanchat.CleanChatChannelsPlugin.class);
 

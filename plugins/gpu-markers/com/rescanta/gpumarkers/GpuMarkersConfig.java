@@ -1,0 +1,239 @@
+package com.rescanta.gpumarkers;
+
+import net.runelite.client.config.Config;
+import net.runelite.client.config.ConfigGroup;
+import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.ConfigSection;
+import net.runelite.client.config.Range;
+import net.runelite.client.config.Units;
+
+@ConfigGroup(GpuMarkersConfig.GROUP)
+public interface GpuMarkersConfig extends Config
+{
+	String GROUP = "gpumarkers";
+
+	@ConfigSection(
+		name = "Plugins",
+		description = "Whose marks the graphics card draws. Marks, colours and widths are set in those plugins",
+		position = 0
+	)
+	String plugins = "plugins";
+
+	@ConfigItem(
+		keyName = "groundMarkers",
+		name = "Ground Markers",
+		description = "The marked tiles and their labels",
+		position = 1,
+		section = plugins
+	)
+	default boolean groundMarkers()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "tilePacks",
+		name = "Tile Packs",
+		description = "The tiles and labels of all packs",
+		position = 2,
+		section = plugins
+	)
+	default boolean tilePacks()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "lineMarkers",
+		name = "Line Markers",
+		description = "The lines of the plugin by Skretzo",
+		position = 3,
+		section = plugins
+	)
+	default boolean lineMarkers()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "radiusMarkers",
+		name = "Radius Markers",
+		description = "The squares on the ground of the plugin by Skretzo",
+		position = 4,
+		section = plugins
+	)
+	default boolean radiusMarkers()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "tileIndicators",
+		name = "Tile Indicators",
+		description = "Your tile, the one you walk to and the one under the mouse",
+		position = 5,
+		section = plugins
+	)
+	default boolean tileIndicators()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "npcHighlight",
+		name = "Better NPC Highlight",
+		description = "Everything it draws in the scene",
+		position = 6,
+		section = plugins
+	)
+	default boolean npcHighlight()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "larvae",
+		name = "Demonic Larva Tracker",
+		description = "Everything it draws in the scene",
+		position = 7,
+		section = plugins
+	)
+	default boolean larvae()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "objectMarkers",
+		name = "Object Markers",
+		description = "Hulls, outlines, clickboxes and tiles",
+		position = 8,
+		section = plugins
+	)
+	default boolean objectMarkers()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "agility",
+		name = "Agility",
+		description = "Obstacles, shortcuts, traps, marks of grace and the Sepulchre",
+		position = 9,
+		section = plugins
+	)
+	default boolean agility()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "rooftops",
+		name = "Rooftop Agility Improved",
+		description = "Obstacles and marks of grace",
+		position = 10,
+		section = plugins
+	)
+	default boolean rooftops()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "groundItems",
+		name = "Ground Items",
+		description = "Names and tiles. Its hotkey and its round timers work as before, drawn by the plugin",
+		position = 11,
+		section = plugins
+	)
+	default boolean groundItems()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "fishing",
+		name = "Fishing",
+		description = "Tiles and names of fishing spots. Pictures and timers stay with the plugin",
+		position = 12,
+		section = plugins
+	)
+	default boolean fishing()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "sailing",
+		name = "Sailing",
+		description = "Your boat's true tile, crystal extractor, sails, cargo, places to salvage, rapids, lightning and lost crates",
+		position = 13,
+		section = plugins
+	)
+	default boolean sailing()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "belowCharacters",
+		name = "Improved Tile Indicators",
+		description = "Turns off its slow way to put marks below characters. Marks drawn here are below all characters",
+		position = 14,
+		section = plugins
+	)
+	default boolean belowCharacters()
+	{
+		return true;
+	}
+
+	@Range(min = 25, max = 400)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = "width",
+		name = "Line width",
+		description = "Of the width set in each plugin, in pixels of the screen. Lines drawn before Stretched Mode enlarged them were wider",
+		position = 20
+	)
+	default int width()
+	{
+		return 100;
+	}
+
+	@Range(min = 50, max = 300)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = "labelSize",
+		name = "Label size",
+		description = "100% is as large as RuneLite draws them",
+		position = 21
+	)
+	default int labelSize()
+	{
+		return 100;
+	}
+
+	@Range(min = 5, max = 104)
+	@Units(" tiles")
+	@ConfigItem(
+		keyName = "distance",
+		name = "Distance",
+		description = "How far from you marks are drawn. The whole map costs next to nothing. RuneLite itself stops at 32",
+		position = 22
+	)
+	default int distance()
+	{
+		return 104;
+	}
+
+	@ConfigItem(
+		keyName = "fastCharacters",
+		name = "Faster players and NPCs",
+		description = "Prepares players and NPCs for the graphics card in less than half the time. They look exactly the same",
+		position = 30
+	)
+	default boolean fastCharacters()
+	{
+		return true;
+	}
+}

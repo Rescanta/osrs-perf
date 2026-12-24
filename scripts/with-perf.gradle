@@ -14,9 +14,12 @@ gradle.rootProject { project ->
 
 	project.afterEvaluate {
 		project.sourceSets.test.java.srcDir(here)
-		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws'].each {
+		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws', 'gpu-markers'].each {
 			project.sourceSets.test.java.srcDir(new File(here, "../plugins/$it"))
 		}
+		// Shaders
+		project.sourceSets.test.resources.srcDir(new File(here, '../plugins/gpu-markers'))
+		project.tasks.named('processTestResources') { exclude '**/*.java' }
 		project.dependencies {
 			testCompileOnly 'org.projectlombok:lombok:1.18.30'
 			testAnnotationProcessor 'org.projectlombok:lombok:1.18.30'

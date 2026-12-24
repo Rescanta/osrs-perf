@@ -10,7 +10,7 @@ The CPU is the limit there, more exactly RuneLite's client thread. Each number i
 
 | Cause | Cost | Fix |
 |---|---|---|
-| Ground Markers draws every tile with slow Java2D shapes | about 2 ms on every frame with 68 tiles | [Fast Ground Markers](plugins/fast-ground-markers), 121 to 147 FPS |
+| Marked tiles, lines, outlines and labels are drawn again by the CPU on every frame, one by one | about 2 ms a frame for 68 marked tiles alone | [GPU Markers](plugins/gpu-markers), 195 FPS in the latest run. Before it [Fast Ground Markers](plugins/fast-ground-markers), 121 to 147 FPS |
 | The game redraws the whole chat on most weapon switches, though nothing in it changed | about 10 ms per switch | [Fewer Chat Redraws](plugins/fewer-chat-redraws), slowest frame on a switch 27 to 20 ms |
 | Clean Chat works out the same text again for every message on each chat redraw | about 8 ms per switch with a full All tab | [patch](patches/clean-chat-faster-redraw.patch), 35 to 27 ms |
 | Radius Markers and Line Markers outline the minimap again on every frame while it is hidden | 0.3 ms a frame each | "Show on minimap" off in both |
@@ -20,13 +20,61 @@ that are for other content (9 FPS more on average).
 
 What is left is mostly the chat being redrawn for new messages.
 
+The same fight over time, all with the marked tiles:
+
+| | FPS | 1% low | frames of 25 ms or more, a minute |
+|---|---|---|---|
+| RuneLite's own drawing | 121 | 53 | 11.8 |
+| Fast Ground Markers | 148 | 60 | 9.7 |
+| Fast Ground Markers, Fewer Chat Redraws, 86 other plugins off | 166 | 69 | 2.7 |
+| GPU Markers, Fewer Chat Redraws, all plugins on, first run | 192 | 77 | 1.2 |
+| the same, second run, right after starting the client | 195 | 77 | 2.1 |
+
 ## The plugins
 
-They are not on the Plugin Hub and only run in a dev client. Fast Ground Markers uses reflection, which the hub does not allow.
+They are not on the Plugin Hub and only run in a dev client. GPU Markers and Fast Ground Markers use reflection, which the hub does not allow.
 
+- **GPU Markers** lets the graphics card draw the marks of other plugins, see below.
 - **Fast Ground Markers** takes over the drawing of RuneLite's Ground Markers. Marking, settings, sharing and the minimap stay as they are.
 - **Fewer Chat Redraws** lets the game redraw the chat for a changed filter or color only if one really changed. New messages are not affected.
 - **Clean Chat** is a copy of [ldavid432/chat-cleanup](https://github.com/ldavid432/chat-cleanup) with the patch above.
+
+## GPU Markers
+
+RuneLite's plugins draw their marks on top of the finished picture, with the CPU and from scratch on every frame. GPU Markers puts them into the 3D
+scene instead. Marks that do not move are worked out once and then cost next to nothing. They are sharp and do not wiggle when the camera moves,
+and players and NPCs stand in front of tiles and lines.
+
+It has no marks of its own. You mark things and set colors and widths in the plugins you know, and it takes over the drawing for these:
+
+- **Tiles and lines:** Ground Markers, Tile Packs, Line Markers, Radius Markers, Tile Indicators
+- **NPCs and objects:** Better NPC Highlight, Demonic Larva Tracker, Object Markers, Fishing
+- **Others:** Agility, Rooftop Agility Improved, Ground Items, Sailing
+
+Each can be turned off in its settings. Improved Tile Indicators' slow way to put marks below characters is turned off too, since it is not needed any more.
+The minimap, menus, round timers and pictures stay with the plugins. If a plugin has changed too much
+to be taken over, it draws for itself as before.
+
+What marks add to the client thread, in milliseconds a frame, measured in Ardougne market without an FPS limit:
+
+| | RuneLite and its plugins | GPU Markers |
+|---|---|---|
+| 105 marked tiles | 1.9 | not measurable |
+| 105 tiles following NPCs | 2.0 | 0.3 |
+| 1,024 marked tiles | 18.1 (45 FPS) | 0.1 (264 FPS) |
+| 10,816 marked tiles, the whole map | 37.6 (24 FPS) | not measurable (274 FPS) |
+| 1,024 lines | 1.1 | not measurable |
+
+RuneLite draws tiles only up to 32 tiles away, GPU Markers all of them.
+
+**Faster players and NPCs**, a setting that is on, also prepares characters for the GPU plugin in about half the time, 0.3 ms a frame in the same market.
+The result is the same to the last bit.
+
+To use it, start the dev client as below and turn on GPU Markers in the plugin list. It needs RuneLite's GPU plugin or
+[117 HD](https://github.com/117HD/RLHD). Turning it off gives everything back to the other plugins. Do not switch between the GPU plugin and 117 HD while
+the client runs, restart it instead.
+
+Seen on one computer only, with an NVIDIA card on Linux.
 
 ## Recording
 
@@ -45,4 +93,5 @@ times when the machine was busy. [AGENTS.md](AGENTS.md) describes the files and 
 
 ## License
 
-[BSD 2-Clause](LICENSE). Clean Chat is by ldavid432, under [its own BSD 2-Clause license](plugins/clean-chat/LICENSE).
+[BSD 2-Clause](LICENSE). Clean Chat is by ldavid432, under [its own BSD 2-Clause license](plugins/clean-chat/LICENSE). Parts of GPU Markers follow
+RuneLite's GPU plugin, Copyright (c) 2018 Adam, also BSD 2-Clause.
