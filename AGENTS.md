@@ -28,11 +28,11 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
   keep recordings private. `Boats.java` adds the boats, which are small maps of their own
 - `scene-replay/` - plays such a recording back off screen: `run.sh check` compares with the client's own pictures, `MAIN=com.rescanta.perf.MarksBench run.sh RECORDING OUT` measures
   GPU Markers (time, wiggle, shared sides, outlines), `TakeoverBench` one plugin's marks against its own overlay,
-  `HdBench` the same marks through 117 HD's camera and command list (`run.sh RECORDING OUT 117HD.jar`), `BoatBench` marks on boats (with the jar both ways)
+  `HdBench` the same marks through 117 HD's camera and command list (`run.sh RECORDING OUT 117HD.jar`), `BoatBench` marks on boats (with the jar both ways), `MapBench` marks on the minimap (`run.sh OUT`, no recording needed)
 - `plugins/gpu-markers/` - draws the marks of fourteen marker plugins with the graphics card. `SceneHook` stands in front of RuneLite's GPU plugin, `Takeover` is the base for one plugin
   whose marks are drawn, `Layer` and `Outlines` take what is to be drawn. `Characters` and `FaceSorter` hand players, NPCs and animated objects to the GPU plugin in half its own time;
   their result has to stay the same as `ModelUploader`'s, bit by bit. `HdScene` is the
-  way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water
+  way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water. `Minimap` paints marks on the minimap with the CPU, into the picture of the interface
 - `plugins/fast-ground-markers/` - takes over the drawing of RuneLite's Ground Markers
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
 - `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips

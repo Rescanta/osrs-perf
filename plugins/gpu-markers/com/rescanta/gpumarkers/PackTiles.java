@@ -17,8 +17,9 @@ import net.runelite.client.plugins.Plugin;
 final class PackTiles extends Takeover
 {
 	/** Settings of the plugin that a tile may override, and the tile's getters for them; null in the older version. */
-	private static final String[] NAMES = {"overrideColorActive", "showLabels", "borderWidth", "fillOpacity", "overrideOpacityMode", "overrideOpacity"};
-	private static final int RECOLOR = 0, LABEL = 1, WIDTH = 2, FILL = 3, OPACITY_MODE = 4, OPACITY = 5;
+	private static final String[] NAMES = {"overrideColorActive", "showLabels", "borderWidth", "fillOpacity", "overrideOpacityMode", "overrideOpacity",
+		"drawTilesOnMinimmap"};
+	private static final int RECOLOR = 0, LABEL = 1, WIDTH = 2, FILL = 3, OPACITY_MODE = 4, OPACITY = 5, MINIMAP = 6;
 
 	private Object manager, config, state;
 	private Class<?> configType;
@@ -132,8 +133,7 @@ final class PackTiles extends Takeover
 			{
 				continue;
 			}
-			final Color packs = defaultColor == null ? null : (Color) call(defaultColor, m), its = (Color) call(color, m);
-			final Color c = (boolean) of(m, RECOLOR) || its == null ? packs == null ? plain : packs : its;
+			final Color c = color(m);
 			marks.add(new Mark(l.getSceneX(), l.getSceneY(), p.getPlane(), c.getRGB() & 0xFFFFFF | opacity(m, c.getAlpha()) << 24,
 				clamp((int) of(m, FILL)) << 24, (float) Math.max(0, (double) of(m, WIDTH)) * scale));
 			if ((boolean) of(m, LABEL))
@@ -142,6 +142,32 @@ final class PackTiles extends Takeover
 			}
 		}
 		to.tiles(marks);
+	}
+
+	private Color color(Object marker)
+	{
+		final Color packs = defaultColor == null ? null : (Color) call(defaultColor, marker), its = (Color) call(color, marker);
+		return (boolean) of(marker, RECOLOR) || its == null ? packs == null ? plain : packs : its;
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "com.tilepacks.ui.overlay.GroundMarkerMinimapOverlay";
+	}
+
+	@Override
+	void stillOnMap(MapMarks to, WorldView wv)
+	{
+		for (Object m : points().get(wv))
+		{
+			final WorldPoint p = (WorldPoint) call(point, m);
+			final LocalPoint l = p.getPlane() == wv.getPlane() && (boolean) of(m, MINIMAP) ? LocalPoint.fromWorld(wv, p) : null;
+			if (l != null)
+			{
+				to.tile(l.getSceneX(), l.getSceneY(), Mark.ALL, color(m).getRGB());
+			}
+		}
 	}
 
 	private int opacity(Object marker, int alpha)

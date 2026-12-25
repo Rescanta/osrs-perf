@@ -87,6 +87,7 @@ final class NpcMarks extends Takeover
 	private boolean timers, seconds;
 	private int timerLine, timerFill, timerText;
 	private float timerWidth;
+	private boolean dots, namesOnMap;
 
 	NpcMarks(Client client, NpcUtil npcUtil)
 	{
@@ -203,6 +204,9 @@ final class NpcMarks extends Takeover
 		behind = behindName.equals("OUTLINE") ? Letters.Behind.OUTLINE
 			: behindName.equals("SHADOW") ? Letters.Behind.LONG_SHADOW : Letters.Behind.SHADOW;
 		namesHash = Integer.MIN_VALUE;
+		final String map = ((Enum<?>) setting("npcMinimapMode")).name();
+		dots = map.equals("DOT") || map.equals("BOTH");
+		namesOnMap = map.equals("NAME") || map.equals("BOTH");
 		final String timer = ((Enum<?>) setting("respawnTimer")).name();
 		timers = !timer.equals("OFF");
 		seconds = timer.equals("SECONDS");
@@ -377,6 +381,41 @@ final class NpcMarks extends Takeover
 			for (Object dead : ((Map<?, ?>) call(getDead, respawns)).values())
 			{
 				timer(to, dead, scale);
+			}
+		}
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "com.betternpchighlight.overlays.BetterNpcMinimapOverlay";
+	}
+
+	@Override
+	void onMap(Minimap to)
+	{
+		if (!dots && !namesOnMap)
+		{
+			return;
+		}
+		final List<?> infos = (List<?>) call(getNpcList, container);
+		for (int i = 0; i < infos.size(); i++)
+		{
+			final Object info = infos.get(i);
+			final NPC n = (NPC) get(npc, info);
+			final Color color = n.getName() == null ? null : (Color) call(specificColor, colors, info);
+			final NPCComposition composition = color == null ? null : n.getTransformedComposition();
+			if (composition == null || !composition.isInteractible())
+			{
+				continue;
+			}
+			if (dots)
+			{
+				to.dot(n.getLocalLocation(), color.getRGB());
+			}
+			if (namesOnMap)
+			{
+				to.text(n.getLocalLocation(), Text.removeTags(n.getName()), color.getRGB());
 			}
 		}
 	}

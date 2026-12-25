@@ -26,12 +26,14 @@ final class FishingMarks extends Takeover
 	private static final Duration MINNOW_WARNING = Duration.ofSeconds(12);
 	private static final int MINNOW_WARN_DARK = Color.ORANGE.darker().getRGB();
 
+	private static final String MAP = "net.runelite.client.plugins.fishing.FishingSpotMinimapOverlay";
+
 	private final Client client;
 	private final FishingConfig config;
-	private Object fishing, overlay;
+	private Object fishing, overlay, map;
 	private Method getCurrent, getMinnows, getTime;
 	private List<?> spots = List.of();
-	private Field hidden;
+	private Field hidden, hiddenOnMap;
 	private boolean showSpotTiles, showSpotNames, onlyCurrentSpot, showMinnowOverlay;
 	private int minnowsDark, aerialDark, harpoonDark, overlayDark;
 
@@ -54,6 +56,9 @@ final class FishingMarks extends Takeover
 		final Class<?> type = Class.forName(super.overlay);
 		overlay = part(from, type);
 		hidden = field(type, "hidden");
+		final Class<?> onMap = Class.forName(MAP);
+		map = part(from, onMap);
+		hiddenOnMap = field(onMap, "hidden");
 		getCurrent = method(FishingPlugin.class, "getCurrentSpot");
 		getMinnows = method(FishingPlugin.class, "getMinnowSpots");
 		getTime = method(Class.forName("net.runelite.client.plugins.fishing.MinnowSpot"), "getTime");
@@ -66,7 +71,7 @@ final class FishingMarks extends Takeover
 	void stop()
 	{
 		spots = List.of();
-		fishing = overlay = null;
+		fishing = overlay = map = null;
 	}
 
 	@Override
@@ -144,6 +149,32 @@ final class FishingMarks extends Takeover
 			if (showSpotNames)
 			{
 				above(to, npc, spot.getName(), color, Letters.Behind.SHADOW);
+			}
+		}
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return MAP;
+	}
+
+	@Override
+	void onMap(Minimap to)
+	{
+		if (spots.isEmpty() || (boolean) get(hiddenOnMap, map))
+		{
+			return;
+		}
+		final Object current = onlyCurrentSpot ? call(getCurrent, fishing) : null;
+		for (int i = 0; i < spots.size(); i++)
+		{
+			final NPC npc = (NPC) spots.get(i);
+			final FishingSpot spot = FishingSpot.findSpot(npc.getId());
+			if (spot != null && (current == null || current == spot))
+			{
+				to.dot(npc.getLocalLocation(), npc.getGraphic() == SpotanimID.MINNOW_FISHING_FLYINGFISH ? minnowsDark
+					: npc.getId() == NpcID.TEMPOROSS_HARPOONFISH_FISHINGSPOT_SPECIAL ? harpoonDark : overlayDark);
 			}
 		}
 	}

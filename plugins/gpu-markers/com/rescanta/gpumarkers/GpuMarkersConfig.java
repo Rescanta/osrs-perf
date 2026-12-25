@@ -187,6 +187,18 @@ public interface GpuMarkersConfig extends Config
 		return true;
 	}
 
+	@ConfigItem(
+		keyName = "minimap",
+		name = "Minimap too",
+		description = "Also draws what these plugins show on the minimap. Whether they show it is still set in each of them",
+		position = 15,
+		section = plugins
+	)
+	default boolean minimap()
+	{
+		return true;
+	}
+
 	@Range(min = 25, max = 400)
 	@Units(Units.PERCENT)
 	@ConfigItem(

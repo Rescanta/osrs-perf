@@ -12,7 +12,7 @@ import net.runelite.api.gameval.NpcID;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.ui.overlay.Overlay;
 
-/** What the hub plugin Demonic Larva Tracker puts on larvae, except on the minimap. Which larvae and colours is up to it. */
+/** What the hub plugin Demonic Larva Tracker puts on larvae. Which larvae and colours is up to it. */
 final class LarvaMarks extends Takeover
 {
 	private static final String[] KINDS = {"Base", "Range", "Magic", "Melee"};
@@ -27,7 +27,7 @@ final class LarvaMarks extends Takeover
 	private Object tracker;
 	private Field enabled;
 
-	private boolean outline, tileLine, tileFill, hullLine, hullFill, reallyThere, hideOnDeath, hideDead, showBurning, boxLine, boxFill, boxMouse, names;
+	private boolean outline, tileLine, tileFill, hullLine, hullFill, reallyThere, hideOnDeath, hideDead, showBurning, boxLine, boxFill, boxMouse, names, onMap;
 	private float outlineWidth, feather, tileWidth, hullWidth, boxWidth;
 	private int burning;
 	private final int[] outlines = new int[4], tileLines = new int[4], tileFills = new int[4], hullLines = new int[4], hullFills = new int[4],
@@ -129,10 +129,11 @@ final class LarvaMarks extends Takeover
 		colors(boxLines, "colorClickBoxOutline");
 		colors(boxFills, "colorClickBoxFill");
 		names = on("highlightNameLabel");
+		onMap = on("highlightMinimap");
+		colors(nameColors, "colorMenu");
 		for (int i = 1; i < KINDS.length; i++)
 		{
 			nameLabels[i] = (String) setting("nameLabel" + KINDS[i]);
-			nameColors[i] = ((Color) setting("colorMenu" + KINDS[i])).getRGB();
 		}
 	}
 
@@ -236,6 +237,30 @@ final class LarvaMarks extends Takeover
 			if (names && nameLabels[kind] != null && !nameLabels[kind].isBlank())
 			{
 				above(to, npc, nameLabels[kind], nameColors[kind], Letters.Behind.LONG_SHADOW);
+			}
+		}
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "com.demoniclarvatracker.WidgetOverlay";
+	}
+
+	@Override
+	void onMap(Minimap to)
+	{
+		if (!onMap)
+		{
+			return;
+		}
+		for (Map.Entry<?, ?> e : larvae.entrySet())
+		{
+			final NPC npc = (NPC) e.getKey();
+			final int kind = kind(npc);
+			if (kind >= 0 && !npc.isDead() && !(hideDead && (boolean) call(isDead, e.getValue())))
+			{
+				to.dot(npc.getLocalLocation(), nameColors[kind]);
 			}
 		}
 	}

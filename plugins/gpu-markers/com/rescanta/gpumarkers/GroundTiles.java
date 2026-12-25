@@ -120,4 +120,26 @@ final class GroundTiles extends Takeover
 		});
 		to.tiles(marks);
 	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "net.runelite.client.plugins.groundmarkers.GroundMarkerMinimapOverlay";
+	}
+
+	@Override
+	void stillOnMap(MapMarks to, WorldView wv)
+	{
+		if (config.drawTileOnMinimmap())
+		{
+			each((view, p, color, label) ->
+			{
+				final LocalPoint l = view == wv && p.getPlane() == wv.getPlane() ? LocalPoint.fromWorld(wv, p) : null;
+				if (l != null)
+				{
+					to.tile(l.getSceneX(), l.getSceneY(), Mark.ALL, color.getRGB());
+				}
+			});
+		}
+	}
 }

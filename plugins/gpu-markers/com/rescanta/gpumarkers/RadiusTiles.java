@@ -13,7 +13,7 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.plugins.Plugin;
 
-/** The squares of the hub plugin Radius Markers (Skretzo) on the ground. The minimap and world map stay with it. */
+/** The squares of the hub plugin Radius Markers (Skretzo). The world map stays with it. */
 final class RadiusTiles extends Takeover
 {
 	/** A square of the plugin: a radius, a colour and whether it is shown. */
@@ -57,6 +57,13 @@ final class RadiusTiles extends Takeover
 	private Kind retreat, aggression, most, wander, spawn, interaction, hunt, attack;
 	private float width;
 	private int state;
+	private boolean onMap;
+
+	/** Takes the squares: around size x size tiles, without the corner tiles if cut. */
+	private interface Squares
+	{
+		void add(int west, int south, int size, boolean cut, int argb);
+	}
 
 	private int[] cornerX = new int[64], cornerY = new int[64];
 
@@ -111,6 +118,7 @@ final class RadiusTiles extends Takeover
 		}
 		final String w = configManager.getConfiguration(group, "borderWidth");
 		width = w == null ? 2 : Float.parseFloat(w);
+		onMap = Boolean.parseBoolean(configManager.getConfiguration(group, "showMinimap"));
 	}
 
 	private Collection<?> markers()
@@ -149,7 +157,43 @@ final class RadiusTiles extends Takeover
 	@Override
 	void still(Layer to, float scale)
 	{
-		final WorldView wv = to.view();
+		still(to.view(), (west, south, size, cut, argb) -> square(to, west, south, size, cut, argb, width * scale));
+	}
+
+	@Override
+	void moving(Layer to, float scale)
+	{
+		moving(to.view(), (west, south, size, cut, argb) -> square(to, west, south, size, cut, argb, width * scale));
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "com.radiusmarkers.RadiusMarkerMinimapOverlay";
+	}
+
+	@Override
+	void stillOnMap(MapMarks to, WorldView view)
+	{
+		if (onMap)
+		{
+			still(view, to::square);
+		}
+	}
+
+	@Override
+	void onMap(Minimap to)
+	{
+		if (onMap)
+		{
+			final WorldView view = client.getTopLevelWorldView();
+			to.on(view);
+			moving(view, to::square);
+		}
+	}
+
+	private void still(WorldView wv, Squares to)
+	{
 		if (!wv.isTopLevel())
 		{
 			return;
@@ -167,23 +211,22 @@ final class RadiusTiles extends Takeover
 				{
 					continue;
 				}
-				square(to, p, m, retreat, 1, false, scale);
+				square(to, wv, p, m, retreat, 1, false);
 				if (aggression.on(m))
 				{
 					final NPCComposition c = client.getNpcDefinition((int) get(npcId, m));
-					square(to, p, m, aggression, c == null ? 1 : c.getSize(), melee(m), scale);
+					square(to, wv, p, m, aggression, c == null ? 1 : c.getSize(), melee(m));
 				}
-				square(to, p, m, most, 1, false, scale);
-				square(to, p, m, wander, 1, false, scale);
-				square(to, p, m, spawn, 1, false, scale);
+				square(to, wv, p, m, most, 1, false);
+				square(to, wv, p, m, wander, 1, false);
+				square(to, wv, p, m, spawn, 1, false);
 			}
 		}
 	}
 
-	@Override
-	void moving(Layer to, float scale)
+	private void moving(WorldView wv, Squares to)
 	{
-		if (!to.view().isTopLevel() || !interaction.included && !hunt.included && !attack.included)
+		if (!wv.isTopLevel() || !interaction.included && !hunt.included && !attack.included)
 		{
 			return;
 		}
@@ -205,7 +248,7 @@ final class RadiusTiles extends Takeover
 			}
 			final int id = (int) get(npcId, m);
 			final boolean cut = doAttack && melee(m);
-			for (NPC npc : to.view().npcs())
+			for (NPC npc : wv.npcs())
 			{
 				if (npc.getId() != id || (boolean) call(exclude, from, npc))
 				{
@@ -215,35 +258,40 @@ final class RadiusTiles extends Takeover
 				final int size = npc.getComposition().getSize();
 				if (doInter)
 				{
-					square(to, p, m, interaction, size, false, scale);
+					square(to, wv, p, m, interaction, size, false);
 				}
 				if (doHunt)
 				{
-					square(to, p, m, hunt, 1, false, scale);
+					square(to, wv, p, m, hunt, 1, false);
 				}
 				if (doAttack)
 				{
-					square(to, p, m, attack, size, cut, scale);
+					square(to, wv, p, m, attack, size, cut);
 				}
 			}
 		}
 	}
 
 	/** Around the tiles within a radius of an NPC whose south-west tile is at p; without the corner tiles if cut. */
-	private void square(Layer to, WorldPoint p, Object marker, Kind kind, int size, boolean cut, float scale)
+	private static void square(Squares to, WorldView wv, WorldPoint p, Object marker, Kind kind, int size, boolean cut)
 	{
-		final LocalPoint at = kind.on(marker) ? LocalPoint.fromWorld(to.view(), p) : null;
-		if (at == null)
+		final LocalPoint at = kind.on(marker) ? LocalPoint.fromWorld(wv, p) : null;
+		if (at != null)
 		{
-			return;
+			final int r = kind.radius(marker);
+			// The corner tiles are out of reach of a melee attack
+			to.add(at.getSceneX() - r, at.getSceneY() - r, 2 * r + size, cut && r > 0, kind.colour(marker));
 		}
-		final int r = kind.radius(marker), side = 2 * r + size;
+	}
+
+	private void square(Layer to, int west, int south, int side, boolean cut, int argb, float width)
+	{
 		if (cornerX.length < side * 4)
 		{
 			cornerX = new int[side * 4];
 			cornerY = new int[side * 4];
 		}
-		final int west = at.getSceneX() - r, south = at.getSceneY() - r, east = west + side, north = south + side;
+		final int east = west + side, north = south + side;
 		int n = 0;
 		for (int i = 0; i < side; i++, n++)
 		{
@@ -265,9 +313,8 @@ final class RadiusTiles extends Takeover
 			cornerX[n] = west;
 			cornerY[n] = north - i;
 		}
-		if (cut && r > 0)
+		if (cut)
 		{
-			// The corner tiles are out of reach of a melee attack
 			cornerX[0]++;
 			cornerY[0]++;
 			cornerX[side]--;
@@ -277,6 +324,6 @@ final class RadiusTiles extends Takeover
 			cornerX[3 * side]++;
 			cornerY[3 * side]--;
 		}
-		to.around(p.getPlane(), cornerX, cornerY, n, kind.colour(marker), width * scale);
+		to.around(to.view().getPlane(), cornerX, cornerY, n, argb, width);
 	}
 }

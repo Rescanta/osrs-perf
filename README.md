@@ -13,7 +13,7 @@ The CPU is the limit there, more exactly RuneLite's client thread. Each number i
 | Marked tiles, lines, outlines and labels are drawn again by the CPU on every frame, one by one | about 2 ms a frame for 68 marked tiles alone | [GPU Markers](plugins/gpu-markers), 195 FPS in the latest run. Before it [Fast Ground Markers](plugins/fast-ground-markers), 121 to 147 FPS |
 | The game redraws the whole chat on most weapon switches, though nothing in it changed | about 10 ms per switch | [Fewer Chat Redraws](plugins/fewer-chat-redraws), slowest frame on a switch 27 to 20 ms |
 | Clean Chat works out the same text again for every message on each chat redraw | about 8 ms per switch with a full All tab | [patch](patches/clean-chat-faster-redraw.patch), 35 to 27 ms |
-| Radius Markers and Line Markers outline the minimap again on every frame while it is hidden | 0.3 ms a frame each | "Show on minimap" off in both |
+| Radius Markers and Line Markers outline the minimap again on every frame while it is hidden | 0.3 ms a frame each | GPU Markers, or "Show on minimap" off in both |
 
 Made no measurable difference to the drops: Animation Smoothing, Mouse Tooltips, Glamourer, an FPS limit of 300, and turning off 86 plugins
 that are for other content (9 FPS more on average).
@@ -52,7 +52,7 @@ It has no marks of its own. You mark things and set colors and widths in the plu
 - **Others:** Agility, Rooftop Agility Improved, Ground Items, Sailing
 
 Each can be turned off in its settings. Improved Tile Indicators' slow way to put marks below characters is turned off too, since it is not needed any more.
-The minimap, menus, round timers and pictures stay with the plugins. If a plugin has changed too much
+Menus, round timers and pictures stay with the plugins. If a plugin has changed too much
 to be taken over, it draws for itself as before.
 
 What marks add to the client thread, in milliseconds a frame, measured in Ardougne market without an FPS limit:
@@ -66,6 +66,15 @@ What marks add to the client thread, in milliseconds a frame, measured in Ardoug
 | 1,024 lines | 1.1 | not measurable |
 
 RuneLite draws tiles only up to 32 tiles away, GPU Markers all of them.
+
+**The minimap** is a flat picture that the game paints with the CPU, so the graphics card cannot help there. GPU Markers paints the marks of these plugins
+into it itself, without Java's slow drawing. Milliseconds a frame, measured in Ardougne with an FPS limit of 200:
+
+| | The plugins | GPU Markers |
+|---|---|---|
+| Minimap hidden, Line and Radius Markers set to show on it | 0.7 | 0.001 |
+| Minimap shown, 68 tiles, 40 lines, 2 squares and 48 NPCs | 0.8 | 0.04 |
+| Minimap shown, every tile of the map marked too | 8.1 | 0.2 |
 
 **Faster players and NPCs**, a setting that is on, also prepares characters for the GPU plugin in about half the time, 0.3 ms a frame in the same market.
 The result is the same to the last bit.

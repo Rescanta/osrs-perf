@@ -15,7 +15,7 @@ import net.runelite.client.plugins.Plugin;
 final class LineTiles extends Takeover
 {
 	private Plugin from;
-	private Field markers, visible, lines, colour, edge, width, location;
+	private Field markers, visible, lines, colour, edge, width, location, onMap;
 	private Object state;
 
 	LineTiles()
@@ -41,6 +41,7 @@ final class LineTiles extends Takeover
 		edge = field(line, "edge");
 		width = field(line, "width");
 		location = field(line, "location");
+		onMap = field(from.getClass(), "showMinimap");
 		this.from = from;
 	}
 
@@ -93,6 +94,38 @@ final class LineTiles extends Takeover
 			}
 		}
 		to.tiles(marks);
+	}
+
+	@Override
+	String mapOverlay()
+	{
+		return "com.linemarkers.LineMarkerMinimapOverlay";
+	}
+
+	@Override
+	void stillOnMap(MapMarks to, WorldView wv)
+	{
+		if (!wv.isTopLevel() || !(boolean) get(onMap, from))
+		{
+			return;
+		}
+		for (Object g : (List<?>) get(markers, from))
+		{
+			if (!(boolean) get(visible, g))
+			{
+				continue;
+			}
+			for (Object l : (List<?>) get(lines, g))
+			{
+				final WorldPoint p = (WorldPoint) get(location, l);
+				final LocalPoint at = p.getPlane() == wv.getPlane() ? LocalPoint.fromWorld(wv, p) : null;
+				final Color c = (Color) get(colour, l);
+				if (at != null && c != null)
+				{
+					to.tile(at.getSceneX(), at.getSceneY(), side(get(edge, l).toString()), c.getRGB());
+				}
+			}
+		}
 	}
 
 	private static int side(String edge)

@@ -8,6 +8,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.runelite.api.NPC;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.ui.overlay.Overlay;
@@ -31,6 +32,12 @@ abstract class Takeover
 	boolean draws(String name)
 	{
 		return name.equals(overlay);
+	}
+
+	/** Class name of its overlay on the minimap, or null if it has none. */
+	String mapOverlay()
+	{
+		return null;
 	}
 
 	abstract boolean wanted(GpuMarkersConfig config);
@@ -79,6 +86,16 @@ abstract class Takeover
 
 	/** Asked for every frame, before the characters are known. */
 	void outlines(Outlines to, float scale)
+	{
+	}
+
+	/** Marks on the minimap that stay until changed() or settings(), if the plugin is set to show them there. */
+	void stillOnMap(MapMarks to, WorldView view)
+	{
+	}
+
+	/** The others, asked for every frame in which there is a minimap. */
+	void onMap(Minimap to)
 	{
 	}
 
