@@ -67,8 +67,12 @@ What marks add to the client thread, in milliseconds a frame, measured in Ardoug
 
 RuneLite draws tiles only up to 32 tiles away, GPU Markers all of them.
 
-**The minimap** is a flat picture that the game paints with the CPU, so the graphics card cannot help there. GPU Markers paints the marks of these plugins
-into it itself, without Java's slow drawing. Milliseconds a frame, measured in Ardougne with an FPS limit of 200:
+**Sharp minimap**, a setting that is on, lets the graphics card draw the whole minimap in the resolution of the screen: ground, paths, water, walls, doors, symbols, icons, dots
+and marks. Straight lines stay straight, paths have no stairs, and nothing wiggles while you walk. The game is spared painting its own, so it is faster too: at a full Grand Exchange 9.0 ms a frame
+instead of 9.9 (107 FPS instead of 101). It works at sea with boats and their crews, and on the detached minimap of [Compact Orbs](https://github.com/its-cue/compact-orbs), where other plugins cannot show anything.
+The game's own map stays in fixed mode, and while an arrow points to a boat or a boat of a kind not seen so far is near.
+
+There GPU Markers still paints the marks of these plugins into the game's map, with the CPU but without Java's slow drawing. Milliseconds a frame, measured in Ardougne with an FPS limit of 200:
 
 | | The plugins | GPU Markers |
 |---|---|---|

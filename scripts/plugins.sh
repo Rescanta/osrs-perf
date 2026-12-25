@@ -12,7 +12,13 @@
 set -euo pipefail
 
 [ "$#" -gt 0 ] || { sed -n '2,11p' "$0"; exit 2; }
-jdk="$HOME/.jdks/temurin-11/bin"
+if [ -x "$HOME/.jdks/temurin-11/bin/javac" ]; then
+    jdk="$HOME/.jdks/temurin-11/bin"
+elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
+    jdk="$JAVA_HOME/bin"
+else
+    jdk="$(dirname "$(command -v javac)")"
+fi
 pid="${PID:-$(pgrep -f 'com\.rescanta\.perf\.PerfMain')}" || { echo "No dev client is running" >&2; exit 1; }
 [ "$(wc -w <<<"$pid")" -eq 1 ] || { echo "More than one client, set PID: $pid" >&2; exit 1; }
 

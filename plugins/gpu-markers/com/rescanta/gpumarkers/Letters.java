@@ -89,9 +89,9 @@ final class Letters
 	{
 		final int wide = metrics.stringWidth(text);
 		final Place p = new Place();
-		// Room for what is behind it and an empty edge
-		p.width = Math.min(wide + 5, WIDTH);
-		p.height = metrics.getAscent() + metrics.getDescent() + 5;
+		// Room for what is behind it (+2 max shadow/outline offset) and a 1 px empty gutter on all sides
+		p.width = Math.min(wide + 6, WIDTH);
+		p.height = metrics.getAscent() + metrics.getDescent() + 6;
 		p.left = -wide / 2 - 2;
 		p.top = -metrics.getAscent() - 2;
 
@@ -182,6 +182,22 @@ final class Letters
 		final ByteBuffer b = pixels.duplicate();
 		b.limit(to * WIDTH * 2).position(from * WIDTH * 2);
 		return b.slice();
+	}
+
+	/** Record for the minimap: place in tiles, box around it, place in the picture, colour. */
+	void put(MapSheet.Records to, float x, float y, String text, int rgb)
+	{
+		final Place p = place(text, Behind.SHADOW);
+		to.add(x);
+		to.add(y);
+		// As OverlayUtil.renderTextLocation draws it: to the right of its place
+		to.add(-2f);
+		to.add((float) p.top);
+		to.add((float) p.width);
+		to.add((float) p.height);
+		to.add((float) p.x);
+		to.add((float) p.y);
+		to.add(rgb | 0xFF000000);
 	}
 
 	/** Record for the graphics card: place in the world, box around it, place in the picture, colour. */

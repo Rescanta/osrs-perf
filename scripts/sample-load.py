@@ -23,6 +23,8 @@ SERVICES = '/sys/fs/cgroup/system.slice/*/'
 HZ = os.sysconf('SC_CLK_TCK')
 gpu = ['', '', '', '', '']
 more = ['', '', '']  # highest PCIe generation, performance state, memory clock
+gpu_lock = threading.Lock()
+drop_lock = threading.Lock()
 WORKING_MHZ = 1500  # the card only clocks this high when it has work, and then the link should be at its best
 STUCK_AFTER = 5  # seconds
 REMIND_AFTER = 600
@@ -93,13 +95,15 @@ def watch_gpu():
         return
     for line in p.stdout:
         v = [x.strip() for x in line.split(',')]
-        gpu[:], more[:] = v[:5], v[5:8]
+        if len(v) >= 8:
+            with gpu_lock:
+                gpu[:], more[:] = v[:5], v[5:8]
 
 
-def link_is_low():
+def link_is_low(g, m):
     """The card works but its link is not at its best. False if the card does not tell."""
     try:
-        return int(gpu[4]) < int(more[0]) and float(gpu[1]) >= WORKING_MHZ
+        return int(g[4]) < int(m[0]) and float(g[1]) >= WORKING_MHZ
     except (ValueError, IndexError):
         return False
 
@@ -132,12 +136,23 @@ def save_drop(name, since, rows, link):
     text.append(output('nvidia-smi', '-q'))
     text.append(output('ps', '-ewwo', 'pid,ppid,lstart,time,pcpu,args', '--sort=-start_time'))
     text.append(output('journalctl', '--no-pager', '-o', 'short-precise', '--since', f'@{since - 120:.0f}'))
-    with open(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-        f.writelines(text)
+    with drop_lock:
+        with open(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'a') as f:
+            f.writelines(text)
 
 
-temp = next((p.replace('name', 'temp1_input') for p in glob.glob('/sys/class/hwmon/*/name')
-             if open(p).read().strip() == 'coretemp'), None)
+def find_cpu_temp():
+    for p in glob.glob('/sys/class/hwmon/*/name'):
+        try:
+            with open(p) as f:
+                if f.read().strip() in ('coretemp', 'k10temp', 'zenpower'):
+                    return p.replace('name', 'temp1_input')
+        except OSError:
+            continue
+    return None
+
+
+temp = find_cpu_temp()
 freqs = glob.glob('/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq')
 threading.Thread(target=watch_gpu, daemon=True).start()
 
@@ -151,7 +166,7 @@ with open(out_dir + '/load.csv', 'w', buffering=1) as f:
             'max_mhz,cpu_c,gpu_pct,gpu_mhz,gpu_w,gpu_c,gpu_link\n')
     t0, all0, g0, w0 = time.time(), total(), groups(), waited()
     s0 = groups([SERVICES])
-    low, told, drop = 0, 0.0, None
+    low, told, drop, drop_thread = 0, 0.0, None, None
     while os.path.isdir(CLIENT):
         time.sleep(1)
         t1, all1, g1, w1 = time.time(), total(), groups(), waited()
@@ -171,27 +186,36 @@ with open(out_dir + '/load.csv', 'w', buffering=1) as f:
         # Whatever has no app group: system services, kernel threads, terminals elsewhere
         sums['other'] = max(0.0, busy - sum(v for k, v in sums.items() if k != 'other'))
         mhz = max((number(p, 1000) for p in freqs), default=0)
+        with gpu_lock:
+            g, m = list(gpu), list(more)
         f.write(','.join([f'{t0:.3f}', f'{dt:.3f}', f'{busy:.2f}']
                          + [f'{sums[k]:.2f}' for k in ('client', 't3', 'obs', 'desktop', 'other')]
                          + [top[0].replace(',', ' '), f'{max(0.0, w1 - w0) / dt:.4f}', f'{mhz:.0f}',
-                            f'{number(temp, 1000):.0f}'] + gpu) + '\n')
+                            f'{number(temp, 1000):.0f}'] + g) + '\n')
         s1 = groups([SERVICES])
         for path, u in s1.items():
             cores = max(0.0, u - s0.get(path, u)) / dt
             if cores >= 0.01:
                 used[os.path.basename(path)] = cores
-        past.append((t1, list(gpu), list(more), used))
-        low = low + 1 if link_is_low() else 0
+        past.append((t1, g, m, used))
+        low = low + 1 if link_is_low(g, m) else 0
         if low == STUCK_AFTER and drop is None:
             since = t1 - STUCK_AFTER + 1
             drop = f'{out_dir}/link-drop-{time.strftime("%H-%M-%S", time.localtime(since))}.txt'
-            threading.Thread(target=save_drop, args=(drop, since, list(past), (gpu[4], more[0]))).start()
+            drop_thread = threading.Thread(target=save_drop, args=(drop, since, list(past), (g[4], m[0])))
+            drop_thread.start()
         if low >= STUCK_AFTER and t1 - told > REMIND_AFTER:
             told = t1
             threading.Thread(target=tell, args=('The link to the graphics card dropped to PCIe '
-                             f'{gpu[4]}. Close RuneLite and start it again.',)).start()
-        if drop and gpu[4] and gpu[4] == more[0]:
-            with open(drop, 'a') as d:
-                d.write(f'\nBack at PCIe {gpu[4]} at {time.strftime("%H:%M:%S")}\n')
-            drop, told = None, 0.0
+                             f'{g[4]}. Close RuneLite and start it again.',)).start()
+        if drop and g[4] and g[4] == m[0]:
+            msg = f'\nBack at PCIe {g[4]} at {time.strftime("%H:%M:%S")}\n'
+            def append_back(path, line, prev):
+                if prev is not None:
+                    prev.join()
+                with drop_lock:
+                    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'a') as d:
+                        d.write(line)
+            threading.Thread(target=append_back, args=(drop, msg, drop_thread)).start()
+            drop, drop_thread, told = None, None, 0.0
         t0, all0, g0, w0, s0 = t1, all1, g1, w1, s1

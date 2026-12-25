@@ -362,9 +362,13 @@ final class SailingMarks extends Takeover
 			final ObjectComposition c = shown(o);
 			if (c != null)
 			{
-				final LocalPoint at = o.getLocalLocation();
-				to.area(to.view().getPlane(), at.getX(), at.getY(), o.sizeX(), o.sizeY(), ((Color) call(rapidsColor, rapids.overlay, c.getId())).getRGB(),
-					FILL, WIDTH * scale, Layer.Style.WHOLE);
+				final Color color = (Color) call(rapidsColor, rapids.overlay, c.getId());
+				if (color != null)
+				{
+					final LocalPoint at = o.getLocalLocation();
+					to.area(to.view().getPlane(), at.getX(), at.getY(), o.sizeX(), o.sizeY(), color.getRGB(),
+						FILL, WIDTH * scale, Layer.Style.WHOLE);
+				}
 			}
 		}
 	}
@@ -407,7 +411,8 @@ final class SailingMarks extends Takeover
 			load = (used == -1 ? "???" : used) + "/" + (most == -1 ? "???" : most);
 		}
 		final LocalPoint at = hold.getLocalLocation();
+		final double ratio = used >= 0 && most > 0 ? Math.max(0.0, Math.min(1.0, (double) used / most)) : 0.0;
 		to.label(to.view().getPlane(), at.getX(), at.getY(), load,
-			ColorUtil.colorLerp((Color) cargo.get("colourEmpty"), (Color) cargo.get("colourFull"), (double) used / most).getRGB());
+			ColorUtil.colorLerp((Color) cargo.get("colourEmpty"), (Color) cargo.get("colourFull"), ratio).getRGB());
 	}
 }

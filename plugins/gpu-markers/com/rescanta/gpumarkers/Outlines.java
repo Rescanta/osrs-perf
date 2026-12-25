@@ -201,15 +201,142 @@ public final class Outlines
 		}
 		else if (o instanceof WallObject)
 		{
-			model(look, ((WallObject) o).getRenderable1(), 0, x, z, y, true);
-			model(look, ((WallObject) o).getRenderable2(), 0, x, z, y, true);
+			final WallObject w = (WallObject) o;
+			pair(look, w.getRenderable1(), x, z, y, w.getRenderable2(), x, z, y);
 		}
 		else if (o instanceof DecorativeObject)
 		{
 			final DecorativeObject d = (DecorativeObject) o;
-			model(look, d.getRenderable(), 0, x + d.getXOffset(), z, y + d.getYOffset(), true);
-			model(look, d.getRenderable2(), 0, x + d.getXOffset2(), z, y + d.getYOffset2(), true);
+			pair(look, d.getRenderable(), x + d.getXOffset(), z, y + d.getYOffset(), d.getRenderable2(), x + d.getXOffset2(), z, y + d.getYOffset2());
 		}
+	}
+
+	/** Two halves of one wall or decoration share a mask bit when outline-only, avoiding a seam between them. */
+	private void pair(Look look, Renderable r1, int x1, int y1, int z1, Renderable r2, int x2, int y2, int z2)
+	{
+		if (r1 == null)
+		{
+			model(look, r2, 0, x2, y2, z2, true);
+			return;
+		}
+		if (r2 == null || !(look.width > 0 && look.hullWidth <= 0 && look.hullFill == 0 && look.boxLine == 0 && look.boxFill == 0))
+		{
+			model(look, r1, 0, x1, y1, z1, true);
+			model(look, r2, 0, x2, y2, z2, true);
+			return;
+		}
+		final Model m1 = r1 instanceof Model ? (Model) r1 : r1.getModel();
+		final Model m2 = r2 instanceof Model ? (Model) r2 : r2.getModel();
+		if (m1 == null || m1.getVerticesCount() == 0)
+		{
+			model(look, r2, 0, x2, y2, z2, true);
+			return;
+		}
+		if (m2 == null || m2.getVerticesCount() == 0)
+		{
+			model(look, r1, 0, x1, y1, z1, true);
+			return;
+		}
+		final int ay1 = y1 - r1.getAnimationHeightOffset(), ay2 = y2 - r2.getAnimationHeightOffset();
+		final boolean a1 = away(look, m1, 0, x1, ay1, z1), a2 = away(look, m2, 0, x2, ay2, z2);
+		if (a1 && a2)
+		{
+			return;
+		}
+		if (a1)
+		{
+			outlineDirect(look, m2, m2.getVerticesCount(), 0, x2, ay2, z2, false);
+			return;
+		}
+		if (a2)
+		{
+			outlineDirect(look, m1, m1.getVerticesCount(), 0, x1, ay1, z1, false);
+			return;
+		}
+		final int v1 = m1.getVerticesCount(), v2 = m2.getVerticesCount(), bits = BOTH << count % PASS;
+		final int prevCorners = cornersUsed, prevTris = trianglesUsed;
+		room(v1 + v2, m1.getFaceCount() + m2.getFaceCount());
+		final float[] bounds = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+		final int first1 = cornersUsed >> 2;
+		writeOutlineVertices(m1, v1, 0, x1, ay1, z1, bits, bounds);
+		cornersUsed += v1 * 4;
+		emitOutlineTriangles(m1, m1.getFaceCount(), first1);
+		final int first2 = cornersUsed >> 2;
+		writeOutlineVertices(m2, v2, 0, x2, ay2, z2, bits, bounds);
+		cornersUsed += v2 * 4;
+		emitOutlineTriangles(m2, m2.getFaceCount(), first2);
+		if (trianglesUsed == prevTris)
+		{
+			cornersUsed = prevCorners;
+			return;
+		}
+		done(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5], look.color, 0, look.width, look.feather);
+	}
+
+	private void writeOutlineVertices(Model m, int vertices, int orient, int x, int y, int z, int bits, float[] bounds)
+	{
+		final float[] vx = m.getVerticesX(), vy = m.getVerticesY(), vz = m.getVerticesZ();
+		final float[] b = boat;
+		long dst = cornersAddr + ((long) cornersUsed << 2);
+		float x0 = bounds[0], y0 = bounds[1], z0 = bounds[2], x1 = bounds[3], y1 = bounds[4], z1 = bounds[5];
+		if (b == null)
+		{
+			if (orient == 0)
+			{
+				for (int i = 0; i < vertices; i++)
+				{
+					final float px = vx[i] + x, py = vy[i] + y, pz = vz[i] + z;
+					MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+					MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+					MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+					MemoryUtil.memPutInt(dst + 12, bits);
+					dst += 16;
+					x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+					x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+				}
+			}
+			else
+			{
+				final float sin = Perspective.SINEF[orient], cos = Perspective.COSINEF[orient];
+				for (int i = 0; i < vertices; i++)
+				{
+					final float ox = vx[i], oz = vz[i];
+					final float px = oz * sin + ox * cos + x, py = vy[i] + y, pz = oz * cos - ox * sin + z;
+					MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+					MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+					MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+					MemoryUtil.memPutInt(dst + 12, bits);
+					dst += 16;
+					x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+					x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+				}
+			}
+		}
+		else
+		{
+			final float sin = orient == 0 ? 0 : Perspective.SINEF[orient], cos = orient == 0 ? 1 : Perspective.COSINEF[orient];
+			final float r00 = b[0] * cos - b[8] * sin, r01 = b[4], r02 = b[0] * sin + b[8] * cos;
+			final float r10 = b[1] * cos - b[9] * sin, r11 = b[5], r12 = b[1] * sin + b[9] * cos;
+			final float r20 = b[2] * cos - b[10] * sin, r21 = b[6], r22 = b[2] * sin + b[10] * cos;
+			final float tx = b[0] * x + b[4] * y + b[8] * z + b[12];
+			final float ty = b[1] * x + b[5] * y + b[9] * z + b[13];
+			final float tz = b[2] * x + b[6] * y + b[10] * z + b[14];
+			for (int i = 0; i < vertices; i++)
+			{
+				final float ox = vx[i], oy = vy[i], oz = vz[i];
+				final float px = r00 * ox + r01 * oy + r02 * oz + tx;
+				final float py = r10 * ox + r11 * oy + r12 * oz + ty;
+				final float pz = r20 * ox + r21 * oy + r22 * oz + tz;
+				MemoryUtil.memPutInt(dst, Float.floatToRawIntBits(px));
+				MemoryUtil.memPutInt(dst + 4, Float.floatToRawIntBits(py));
+				MemoryUtil.memPutInt(dst + 8, Float.floatToRawIntBits(pz));
+				MemoryUtil.memPutInt(dst + 12, bits);
+				dst += 16;
+				x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz);
+				x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz);
+			}
+		}
+		bounds[0] = x0; bounds[1] = y0; bounds[2] = z0; bounds[3] = x1; bounds[4] = y1; bounds[5] = z1;
 	}
 
 	private void model(Look look, Renderable r, int orient, int x, int y, int z, boolean preCull)
@@ -585,14 +712,21 @@ public final class Outlines
 			cornersUsed = prevCorners;
 			return;
 		}
+		final int prevTris = trianglesUsed;
 		cornersUsed = prevCorners + vertices * 4;
 		emitOutlineTriangles(m, faces, first);
+		if (trianglesUsed == prevTris)
+		{
+			cornersUsed = prevCorners;
+			return;
+		}
 		done(x0, y0, z0, x1, y1, z1, look.color, 0, look.width, look.feather);
 	}
 
 	private void outline(Look look, Model m, int vertices)
 	{
 		final int faces = m.getFaceCount(), bits = BOTH << count % PASS, first = cornersUsed >> 2;
+		final int prevCorners = cornersUsed, prevTris = trianglesUsed;
 		room(vertices, faces);
 		final float[] p = placed;
 		long dst = cornersAddr + ((long) cornersUsed << 2);
@@ -610,6 +744,11 @@ public final class Outlines
 		}
 		cornersUsed += vertices * 4;
 		emitOutlineTriangles(m, faces, first);
+		if (trianglesUsed == prevTris)
+		{
+			cornersUsed = prevCorners;
+			return;
+		}
 		done(x0, y0, z0, x1, y1, z1, look.color, 0, look.width, look.feather);
 	}
 
@@ -820,8 +959,9 @@ public final class Outlines
 			y1 = Math.max(y1, box[i + 1]);
 			z1 = Math.max(z1, box[i + 2]);
 		}
-		done(x0, y0, z0, x1, y1, z1, mouse ? look.boxLineMouse : look.boxLine, mouse ? look.boxFillMouse : look.boxFill,
-			look.boxLine >>> 24 <= Network.INVISIBLE ? 0 : look.boxWidth, 0);
+		final int boxLine = mouse ? look.boxLineMouse : look.boxLine;
+		done(x0, y0, z0, x1, y1, z1, boxLine, mouse ? look.boxFillMouse : look.boxFill,
+			boxLine >>> 24 <= Network.INVISIBLE ? 0 : look.boxWidth, 0);
 	}
 
 	/** Where the camera sees a point, from -1 to 1. False if it is not in front of it. */

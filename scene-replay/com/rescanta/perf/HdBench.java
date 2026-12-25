@@ -307,6 +307,7 @@ public final class HdBench
 			call(renderState, "apply");
 			seen[3] = state();
 			ours = bench.picture();
+			boolean bad = false;
 			for (int i = 0; i < 4; i += 2)
 			{
 				for (Object k : seen[i].keySet())
@@ -314,6 +315,7 @@ public final class HdBench
 					if (!seen[i].get(k).equals(seen[i + 1].get(k)))
 					{
 						System.out.printf("frame %d, %s: %s was %s, is %s%n", f, i == 0 ? "marks" : "outlines", k, seen[i].get(k), seen[i + 1].get(k));
+						bad = true;
 					}
 				}
 			}
@@ -321,11 +323,16 @@ public final class HdBench
 			if (e != 0)
 			{
 				System.out.printf("frame %d: gl error 0x%X%n", f, e);
+				bad = true;
+			}
+			if (bad)
+			{
+				System.exit(1);
 			}
 		}
 		ImageIO.write(ours, "png", out.resolve("hd.png").toFile());
 		System.out.printf("pixels with marks: %d; between the GPU plugin's way and 117 HD's: %d differ, by at most %d of 255; by more than 8: %d, 40: %d%n",
 			Bench.compare(none, regular, 0)[0], Bench.compare(regular, ours, 0)[0], Bench.compare(regular, ours, 0)[1], Bench.compare(regular, ours, 8)[0], Bench.compare(regular, ours, 40)[0]);
-		System.exit(0);
+		System.exit(glGetError() == 0 ? 0 : 1);
 	}
 }

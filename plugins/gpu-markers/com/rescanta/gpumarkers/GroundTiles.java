@@ -44,6 +44,10 @@ final class GroundTiles extends Takeover
 	@SuppressWarnings("unchecked")
 	void start(Plugin from) throws ReflectiveOperationException
 	{
+		final Class<?> marker = Class.forName("net.runelite.client.plugins.groundmarkers.ColorTileMarker", false, from.getClass().getClassLoader());
+		getPoint = method(marker, "getWorldPoint");
+		getColor = method(marker, "getColor");
+		getLabel = method(marker, "getLabel");
 		points = (Multimap<WorldView, ?>) call(method(GroundMarkerPlugin.class, "getPoints"), from);
 	}
 
@@ -61,29 +65,16 @@ final class GroundTiles extends Takeover
 			return;
 		}
 		Color plain = null;
-		try
+		for (Map.Entry<WorldView, ?> e : points.entries())
 		{
-			for (Map.Entry<WorldView, ?> e : points.entries())
+			final Object marker = e.getValue();
+			Color color = (Color) call(getColor, marker);
+			if (color == null)
 			{
-				final Object marker = e.getValue();
-				if (getPoint == null)
-				{
-					getPoint = method(marker.getClass(), "getWorldPoint");
-					getColor = method(marker.getClass(), "getColor");
-					getLabel = method(marker.getClass(), "getLabel");
-				}
-				Color color = (Color) call(getColor, marker);
-				if (color == null)
-				{
-					// An old tile without a colour of its own
-					color = plain == null ? plain = config.markerColor() : plain;
-				}
-				to.at(e.getKey(), (WorldPoint) call(getPoint, marker), color, (String) call(getLabel, marker));
+				// An old tile without a colour of its own
+				color = plain == null ? plain = config.markerColor() : plain;
 			}
-		}
-		catch (NoSuchMethodException e)
-		{
-			throw new IllegalStateException("Ground Markers changed", e);
+			to.at(e.getKey(), (WorldPoint) call(getPoint, marker), color, (String) call(getLabel, marker));
 		}
 	}
 

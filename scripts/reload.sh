@@ -9,17 +9,26 @@
 set -euo pipefail
 
 [ "$#" -eq 2 ] || { sed -n '2,8p' "$0"; exit 2; }
-jdk="$HOME/.jdks/temurin-11/bin"
+if [ -x "$HOME/.jdks/temurin-11/bin/javac" ]; then
+    jdk="$HOME/.jdks/temurin-11/bin"
+elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
+    jdk="$JAVA_HOME/bin"
+else
+    jdk="$(dirname "$(command -v javac)")"
+fi
 pid="${PID:-$(pgrep -f 'com\.rescanta\.perf\.PerfMain')}" || { echo "No dev client is running" >&2; exit 1; }
 [ "$(wc -w <<<"$pid")" -eq 1 ] || { echo "More than one client, set PID: $pid" >&2; exit 1; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # Kept: the plugin reads its files later on
-to="$HOME/.cache/osrs-perf/reload/$(date +%Y-%m-%d_%H-%M-%S)"
+mkdir -p "$HOME/.cache/osrs-perf/reload"
+to="$(mktemp -d "$HOME/.cache/osrs-perf/reload/$(date +%Y-%m-%d_%H-%M-%S).XXXXXX")"
 mkdir -p "$to/classes" "$to/agent"
 cp="$(tr '\0' '\n' <"/proc/$pid/cmdline" | grep -A1 -xE -- '-cp|-classpath' | tail -1)"
 lombok="$(find "$HOME/.gradle/caches/modules-2" -name 'lombok-1.18.30.jar' | head -1)"
-"$jdk/javac" -nowarn -g -processorpath "$lombok" -cp "$cp:$lombok" -d "$to/classes" $(find "$1" -name '*.java')
+[ -n "$lombok" ] || { echo "lombok-1.18.30.jar not found in ~/.gradle/caches/modules-2" >&2; exit 1; }
+mapfile -d '' srcs < <(find "$1" -name '*.java' -print0)
+"$jdk/javac" -nowarn -g -processorpath "$lombok" -cp "$cp:$lombok" -d "$to/classes" "${srcs[@]}"
 (cd "$1" && find . -type f ! -name '*.java' -exec cp --parents {} "$to/classes" \;)
 
 # A new class name each time: the client keeps the first class it loaded under a name

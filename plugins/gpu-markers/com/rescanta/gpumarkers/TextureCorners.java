@@ -26,6 +26,7 @@
  */
 package com.rescanta.gpumarkers;
 
+import java.util.Arrays;
 import net.runelite.api.Model;
 
 /**
@@ -50,7 +51,11 @@ final class TextureCorners
 	/** Of the model the next calls are for; from where it is seen, as if it was not turned. */
 	void model(Model model, byte[] textureFaces, int cameraX, int cameraY, int cameraZ)
 	{
-		now++;
+		if (++now == 0)
+		{
+			Arrays.fill(worked, 0);
+			now = 1;
+		}
 		this.textureFaces = textureFaces;
 		vx = model.getVerticesX();
 		vy = model.getVerticesY();

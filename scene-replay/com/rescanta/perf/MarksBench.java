@@ -5,6 +5,7 @@ import com.rescanta.gpumarkers.Layer;
 import com.rescanta.gpumarkers.Mark;
 import com.rescanta.gpumarkers.MarkScene;
 import com.rescanta.gpumarkers.Outlines;
+import com.rescanta.gpumarkers.SceneHook;
 import java.awt.Graphics2D;
 import java.awt.Shape;
 import java.awt.image.BufferedImage;
@@ -113,10 +114,23 @@ public final class MarksBench implements MarkScene.Source
 	static List<Character> characters(Bench.Shot s) throws Exception
 	{
 		final Map<String, Integer> on = new HashMap<>();
-		int[] data = null;
+		int total = 0;
 		for (Bench.Things t : s.things)
 		{
-			data = t.thread == 0 ? t.data : data;
+			if (t.thread == 0)
+			{
+				total += t.data.length;
+			}
+		}
+		final int[] data = new int[total];
+		int pos = 0;
+		for (Bench.Things t : s.things)
+		{
+			if (t.thread == 0)
+			{
+				System.arraycopy(t.data, 0, data, pos, t.data.length);
+				pos += t.data.length;
+			}
 		}
 		final List<Character> l = new ArrayList<>();
 		final List<String> lines = new ArrayList<>(Files.readAllLines(s.dir.resolve("entities.txt")));
@@ -668,6 +682,66 @@ public final class MarksBench implements MarkScene.Source
 		return new Ground(new int[4][105][105], new byte[4][104][104], 0);
 	}
 
+	private boolean timing;
+
+	private final SceneHook.Listener listener = new SceneHook.Listener()
+	{
+		@Override
+		public void newContext()
+		{
+			scene.newContext();
+		}
+
+		@Override
+		public void sceneStarted(net.runelite.api.Scene sc, float cameraX, float cameraY, float cameraZ, float pitch, float yaw,
+			int minLevel, int level, int maxLevel)
+		{
+			scene.sceneStarted(sc, cameraX, cameraY, cameraZ, pitch, yaw, minLevel, level, maxLevel);
+		}
+
+		@Override
+		public void boatStarted(net.runelite.api.Scene sc, float[] place)
+		{
+			scene.boatStarted(sc, place);
+		}
+
+		@Override
+		public void character(net.runelite.api.Scene sc, GameObject object, Model model, int orient, int x, int y, int z)
+		{
+			scene.character(sc, object, model, orient, x, y, z);
+		}
+
+		@Override
+		public void beforeCharacters(net.runelite.api.Scene sc)
+		{
+			if (!timing)
+			{
+				scene.beforeCharacters(sc);
+			}
+		}
+
+		@Override
+		public void sceneEnding(net.runelite.api.Scene sc)
+		{
+			if (!timing)
+			{
+				scene.sceneEnding(sc);
+			}
+		}
+
+		@Override
+		public void sceneSwapped(net.runelite.api.Scene sc)
+		{
+			scene.sceneSwapped(sc);
+		}
+
+		@Override
+		public void failed(Throwable t)
+		{
+			scene.failed(t);
+		}
+	};
+
 	private void time(String name, List<Bench.Camera> cameras) throws Exception
 	{
 		if (LOOKS)
@@ -679,27 +753,35 @@ public final class MarksBench implements MarkScene.Source
 		final int[] q = new int[n];
 		glGenQueries(q);
 		final long[] start = new long[1];
-		for (int i = 0; i < n; i++)
+		timing = true;
+		try
 		{
-			final int f = i;
-			// The hook calls the marks inside drawPass: measure them alone, in the middle of a real frame
-			bench.frame(cameras.get(i % cameras.size()), null, stage ->
+			for (int i = 0; i < n; i++)
 			{
-				if (stage.equals("a-scenery"))
+				final int f = i;
+				// Measure marks alone in the middle of a real frame without double-running via the hook
+				bench.frame(cameras.get(i % cameras.size()), null, stage ->
 				{
-					glBeginQuery(GL_TIME_ELAPSED, q[f]);
-					start[0] = System.nanoTime();
-					handOver();
-					scene.beforeCharacters(bench.scene);
-					scene.sceneEnding(bench.scene);
-					cpu[f] = (System.nanoTime() - start[0]) / 1e3;
-					glEndQuery(GL_TIME_ELAPSED);
+					if (stage.equals("a-scenery"))
+					{
+						glBeginQuery(GL_TIME_ELAPSED, q[f]);
+						start[0] = System.nanoTime();
+						handOver();
+						scene.beforeCharacters(bench.scene);
+						scene.sceneEnding(bench.scene);
+						cpu[f] = (System.nanoTime() - start[0]) / 1e3;
+						glEndQuery(GL_TIME_ELAPSED);
+					}
+				});
+				if (i % 20 == 19)
+				{
+					glFinish();
 				}
-			});
-			if (i % 20 == 19)
-			{
-				glFinish();
 			}
+		}
+		finally
+		{
+			timing = false;
 		}
 		for (int i = 0; i < n; i++)
 		{
@@ -889,7 +971,7 @@ public final class MarksBench implements MarkScene.Source
 				System.out.printf("the same frame again without marks: %d pixels changed%n", Bench.compare(plain[0], plain[1], 0)[0]);
 			}
 		}
-		bench.hook.add(b.scene);
+		bench.hook.add(b.listener);
 		b.set(map, List.of(List.of(new Mark(75, 12, 0, 0xFFFFFFFF, 0xFFFFFFFF, 2))));
 		bench.frame(cameras.get(s.frame), s, st ->
 		{
@@ -924,20 +1006,23 @@ public final class MarksBench implements MarkScene.Source
 			final List<Mark> both = new ArrayList<>(tiles);
 			both.addAll(lines);
 			b.smooth(map, cameras, s, both, out);
-			System.out.println("gl error " + glGetError());
-			System.exit(0);
+			final int err = glGetError();
+			System.out.println("gl error " + err);
+			System.exit(err == 0 ? 0 : 1);
 		}
 		if (Boolean.getBoolean("clickboxes"))
 		{
 			b.clickboxes(map, cameras, s, out);
-			System.out.println("gl error " + glGetError());
-			System.exit(0);
+			final int err = glGetError();
+			System.out.println("gl error " + err);
+			System.exit(err == 0 ? 0 : 1);
 		}
 		if (Boolean.getBoolean("larvae"))
 		{
 			b.larvae(map, cameras, s, out);
-			System.out.println("gl error " + glGetError());
-			System.exit(0);
+			final int err = glGetError();
+			System.out.println("gl error " + err);
+			System.exit(err == 0 ? 0 : 1);
 		}
 		b.set(map, List.of(tiles, lines));
 		bench.frame(cameras.get(s.frame), s, st ->
@@ -965,15 +1050,17 @@ public final class MarksBench implements MarkScene.Source
 		b.outlines(map, cameras, Replay.children(recording, "shot-"), out);
 		if (LOOKS || OUTLINES)
 		{
-			System.out.println("gl error " + glGetError());
-			System.exit(0);
+			final int err = glGetError();
+			System.out.println("gl error " + err);
+			System.exit(err == 0 ? 0 : 1);
 		}
 		b.wiggle(cameras, List.of(new Mark(53, 54, 0, 0, 0xFFFFFFFF, 0)), 53.5 * 128, 54.5 * 128, false, "a filled tile");
 		b.wiggle(cameras, List.of(new Mark(53, 54, 0, 0xFFFFFFFF, 0, 2)), 53.5 * 128, 54.5 * 128, false, "a border of 2 px");
 		b.wiggle(cameras, List.of(new Mark(53, 54, 0, 0xFFFFFFFF, 0, 1.5f, Mark.SOUTH)), 53.5 * 128, 54 * 128, true, "a line of 1.5 px");
 		b.shared(cameras);
 		b.seeThrough(cameras, out);
-		System.out.println("gl error " + glGetError());
-		System.exit(0);
+		final int err = glGetError();
+		System.out.println("gl error " + err);
+		System.exit(err == 0 ? 0 : 1);
 	}
 }

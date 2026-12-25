@@ -22,6 +22,7 @@ import net.runelite.api.Texture;
 import net.runelite.api.TileObject;
 import net.runelite.api.WorldView;
 import net.runelite.api.hooks.DrawCallbacks;
+import net.runelite.client.callback.ClientThread;
 
 /**
  * Stands between the game and RuneLite's GPU plugin or 117 HD: passes every call on and lets listeners draw in between.
@@ -90,12 +91,27 @@ public class SceneHook implements DrawCallbacks
 		{
 		}
 
+		/** The whole interface is painted, nothing of this frame is on the screen yet. The GPU plugin's framebuffer is not bound. */
+		default void interfaceDone()
+		{
+		}
+
 		default void sceneSwapped(Scene scene)
+		{
+		}
+
+		/** Something that stands on these 8 x 8 tiles was put up or taken away. Counted from the corner of the extended map. */
+		default void zoneChanged(Scene scene, int x, int y)
 		{
 		}
 
 		/** Something did not work; the listener is dropped after this. */
 		default void failed(Throwable t)
+		{
+		}
+
+		/** The hook is letting go while the OpenGL context is still current; free resources here. */
+		default void detached()
 		{
 		}
 	}
@@ -104,6 +120,9 @@ public class SceneHook implements DrawCallbacks
 
 	@Inject
 	private Client client;
+
+	@Inject
+	private ClientThread clientThread;
 
 	/** For the recorder: sees every call. All but drawDynamic come on the client thread. */
 	public interface Tap
@@ -115,7 +134,8 @@ public class SceneHook implements DrawCallbacks
 	private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 	/** Stays set after unhooking: a map may still be loading on its own thread. */
 	private volatile DrawCallbacks gpu;
-	private boolean hooked, pendingUnhook;
+	private volatile boolean hooked;
+	private boolean pendingUnhook;
 	/** Null with RuneLite's own GPU plugin. */
 	private volatile HdScene hd;
 	/** Set from the start of a frame until its marks on the main map are due. */
@@ -157,10 +177,19 @@ public class SceneHook implements DrawCallbacks
 	/** Avoids calling setDrawCallbacks during LOADING, which triggers a 10 s deadlock in 117 HD. */
 	private void unhookSafely()
 	{
+		waiting = null;
 		if (client.getGameState() == GameState.LOADING)
 		{
 			pendingUnhook = true;
 			log.info("Deferring unhook until map finishes loading");
+			if (clientThread != null)
+			{
+				clientThread.invokeLater(() ->
+				{
+					finishPendingUnhook();
+					return !pendingUnhook;
+				});
+			}
 		}
 		else
 		{
@@ -175,6 +204,7 @@ public class SceneHook implements DrawCallbacks
 		if (pendingUnhook && client.getGameState() != GameState.LOADING)
 		{
 			pendingUnhook = false;
+			waiting = null;
 			if (listeners.isEmpty() && client.getDrawCallbacks() == this)
 			{
 				client.setDrawCallbacks(gpu);
@@ -216,8 +246,14 @@ public class SceneHook implements DrawCallbacks
 		}
 
 		hooked = false;
+		if (now == null)
+		{
+			// Renderer stopped: allow retrying a singleton ZoneRenderer if 117 HD starts again
+			strange = null;
+			return;
+		}
 		// Changing the callbacks while a map loads makes the game load it again; 117 HD then waits for itself for 10 seconds
-		if (now == null || client.getGameState() == GameState.LOADING || !known(now) || !complete())
+		if (client.getGameState() == GameState.LOADING || !known(now) || !complete())
 		{
 			return;
 		}
@@ -289,6 +325,17 @@ public class SceneHook implements DrawCallbacks
 		{
 			log.error("117 HD is different from what was expected, staying out", t);
 			strange = gpu;
+			waiting = null;
+			for (Listener l : listeners)
+			{
+				try
+				{
+					l.detached();
+				}
+				catch (Throwable ignored)
+				{
+				}
+			}
 			// At once, even while a map loads: without the rest of 117 HD's insides nothing here may draw into it any more
 			client.setDrawCallbacks(gpu);
 			hooked = false;
@@ -512,6 +559,7 @@ public class SceneHook implements DrawCallbacks
 	@Override
 	public void draw(int overlayColor)
 	{
+		each(Listener::interfaceDone);
 		final Tap t = tap;
 		if (t != null)
 		{
@@ -568,7 +616,7 @@ public class SceneHook implements DrawCallbacks
 		{
 			t.call("dynamic", scene, renderThreadId, null, false);
 		}
-		final Characters fast = hd == null ? characters : null;
+		final Characters fast = hooked && hd == null ? characters : null;
 		if (fast == null || !fast.animated(gpu, renderThreadId, worldProjection, scene, tileObject, m, orient, x, y, z))
 		{
 			gpu.drawDynamic(renderThreadId, worldProjection, scene, tileObject, r, m, orient, x, y, z);
@@ -591,7 +639,7 @@ public class SceneHook implements DrawCallbacks
 		{
 			t.call("temp", scene, 0, gameObject, false);
 		}
-		final Characters fast = hd == null ? characters : null;
+		final Characters fast = hooked && hd == null ? characters : null;
 		if (fast == null || !fast.character(gpu, worldProjection, scene, gameObject, m, orient, x, y, z))
 		{
 			gpu.drawTemp(worldProjection, scene, gameObject, m, orient, x, y, z);
@@ -611,6 +659,10 @@ public class SceneHook implements DrawCallbacks
 			t.call("invalidate", scene, zx << 8 | zz, null, false);
 		}
 		gpu.invalidateZone(scene, zx, zz);
+		for (Listener l : listeners)
+		{
+			call(l, i -> i.zoneChanged(scene, zx, zz));
+		}
 		if (t != null)
 		{
 			t.call("invalidate", scene, zx << 8 | zz, null, true);

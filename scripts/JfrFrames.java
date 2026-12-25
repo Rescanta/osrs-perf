@@ -20,6 +20,7 @@ public class JfrFrames
 	}
 
 	static final Pattern CORE = Pattern.compile("net\\.runelite\\.client\\.plugins\\.([a-z0-9_]+)\\..*");
+	static final Pattern LIB = Pattern.compile("(net\\.runelite\\.rlawt|java|javax|jdk|sun|com\\.sun|org\\.lwjgl|com\\.google|org\\.slf4j|ch\\.qos|okhttp3|okio|kotlin)\\..*");
 
 	/**
 	 * Whoever is nearest the leaf and is not the JDK or a library. RuneLite's own helpers (OverlayUtil
@@ -36,7 +37,7 @@ public class JfrFrames
 			{
 				return m.group(1).equals("gpu") ? "GPU plugin" : "plugin: " + m.group(1);
 			}
-			if (c.matches("(net\\.runelite\\.rlawt|java|javax|jdk|sun|com\\.sun|org\\.lwjgl|com\\.google|org\\.slf4j|ch\\.qos|okhttp3|okio|kotlin)\\..*"))
+			if (LIB.matcher(c).matches())
 			{
 				continue;
 			}

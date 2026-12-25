@@ -369,12 +369,26 @@ public final class BoatBench implements MarkScene.Source
 			sum += d[1] * d[2];
 			n += d[2];
 			ImageIO.write(with, "png", out.resolve(p.getFileName() + ".png").toFile());
+			final int err = glGetError();
 			System.out.printf("%s: %d boats, %d characters, without marks %d pixels other by up to %d (twice the same without us: %d by up to %d), tile corners off by %.2f at most, %.2f on average, gl error %d, %d MB%n", p.getFileName(),
-				s.boats.size(), characters.size(), changed[0], changed[1], same[0], same[1], d[0], d[1], glGetError(), Bench.memory("/proc/self/status", "RssAnon:", "RssShmem:"));
+				s.boats.size(), characters.size(), changed[0], changed[1], same[0], same[1], d[0], d[1], err, Bench.memory("/proc/self/status", "RssAnon:", "RssShmem:"));
+			if (err != 0)
+			{
+				System.exit(1);
+			}
 			last = s;
+		}
+		if (last == null)
+		{
+			System.out.println("no boat shots found");
+			System.exit(1);
 		}
 		System.out.printf("all: tile corners off by %.2f pixels of the interface at most, %.2f on average (RuneLite's are rounded to whole ones)%n", most, sum / n);
 		time(cameras.get(last.frame), last);
+		if (glGetError() != 0)
+		{
+			System.exit(1);
+		}
 	}
 
 	/** Time of a frame with and without marks, taking turns: baking them and the frames right after are left out. */

@@ -567,14 +567,19 @@ final class Bench
 		}
 		clientSays.put("getWorldView", a ->
 		{
+			final int id = (int) a[0];
+			if (id == WorldView.TOPLEVEL)
+			{
+				return client.getTopLevelWorldView();
+			}
 			for (Boat b : s.boats)
 			{
-				if (b.id == (int) a[0])
+				if (b.id == id)
 				{
 					return boatViews.get(b.map);
 				}
 			}
-			return client.getTopLevelWorldView();
+			return null;
 		});
 	}
 

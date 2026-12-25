@@ -28,11 +28,13 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
   keep recordings private. `Boats.java` adds the boats, which are small maps of their own
 - `scene-replay/` - plays such a recording back off screen: `run.sh check` compares with the client's own pictures, `MAIN=com.rescanta.perf.MarksBench run.sh RECORDING OUT` measures
   GPU Markers (time, wiggle, shared sides, outlines), `TakeoverBench` one plugin's marks against its own overlay,
-  `HdBench` the same marks through 117 HD's camera and command list (`run.sh RECORDING OUT 117HD.jar`), `BoatBench` marks on boats (with the jar both ways), `MapBench` marks on the minimap (`run.sh OUT`, no recording needed)
+  `HdBench` the same marks through 117 HD's camera and command list (`run.sh RECORDING OUT 117HD.jar`), `BoatBench` marks on boats (with the jar both ways), `MapBench` marks on the minimap (`run.sh OUT`, no recording needed), and `UnitTests` runs standalone checks (`FaceSorter` bit-exactness vs `ModelUploader`, `MapEdges`, `MapArt`, `Minimap`, `Takeover.Mute`, `TilePainter`; no recording or GPU needed).
+  `run.sh` reads `SPEC` (default `~/.cache/osrs-perf/build/spec`, tab-separated `JAVA`/`CP` lines with the JDK binary and client classpath) and `EGL_JAR` (default `~/.cache/osrs-perf/proto/lib/lwjgl-egl-3.3.2.jar`)
 - `plugins/gpu-markers/` - draws the marks of fourteen marker plugins with the graphics card. `SceneHook` stands in front of RuneLite's GPU plugin, `Takeover` is the base for one plugin
   whose marks are drawn, `Layer` and `Outlines` take what is to be drawn. `Characters` and `FaceSorter` hand players, NPCs and animated objects to the GPU plugin in half its own time;
   their result has to stay the same as `ModelUploader`'s, bit by bit. `HdScene` is the
-  way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water. `Minimap` paints marks on the minimap with the CPU, into the picture of the interface
+  way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water. `GpuMap` draws the whole minimap into the picture of the scene and
+  cuts a hole for it into the interface (the map of the plugin Compact Orbs: `Minimap.apart`, `GpuMap.paintedApart`): `MapSheet` reads the map by the game's rules, `MapEdges` takes the stairs out of paths, `MapArt` enlarges icons, `MapRenderer` and `map*.vert/frag` draw. `Minimap` paints only the marks, with the CPU, where the game's own map stays (fixed mode, unknown boats)
 - `plugins/fast-ground-markers/` - takes over the drawing of RuneLite's Ground Markers
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
 - `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips
@@ -75,6 +77,8 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
   Restarting the client brings it back, the cause is not known. Healthy, the card is busy 2-3 ms a frame, stuck 9-13
 - A replay test has nothing that shows its frames, so call `glFinish` every few frames, or the driver keeps the buffers of all of them. `Bench` stops a test at 5 GB, or when the computer
   has less than 5 GB left: one without that froze it.
+- Binding the picture of the scene again after the interface costs 0.06 ms or more: the driver finishes work first. Draw at `sceneEnding`, while it is still bound.
+- Small differences in a live client: turns of half a second with and without, FPS limit 200, and compare neighbouring turns. With a 60 FPS cap or turns of 3 s they drown.
 - With an FPS cap, a client that waits longer between frames has slower slow frames. Compare without the cap.
 - NVIDIA runs the fragment shader 4 times a pixel at 16x antialiasing and halves `dFdx`: never take a line's width from `fwidth`.
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,

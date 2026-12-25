@@ -40,6 +40,31 @@ abstract class Takeover
 		return null;
 	}
 
+	/** Whether this is the plugin's minimap overlay. */
+	boolean drawsMap(String name)
+	{
+		return name.equals(mapOverlay());
+	}
+
+	/** Whether the minimap overlay class exists in the plugin's classloader, so taking it over will not double-draw. */
+	boolean hasMapOverlay(ClassLoader loader)
+	{
+		final String name = mapOverlay();
+		if (name == null)
+		{
+			return false;
+		}
+		try
+		{
+			Class.forName(name, false, loader);
+			return true;
+		}
+		catch (ClassNotFoundException e)
+		{
+			return false;
+		}
+	}
+
 	abstract boolean wanted(GpuMarkersConfig config);
 
 	/** Finds what it needs in the running plugin. Throws if that plugin is not built as expected. */
@@ -95,7 +120,7 @@ abstract class Takeover
 	}
 
 	/** The others, asked for every frame in which there is a minimap. */
-	void onMap(Minimap to)
+	void onMap(MapPainter to)
 	{
 	}
 
@@ -177,12 +202,14 @@ abstract class Takeover
 	static final class Mute
 	{
 		private final Overlay overlay;
+		private final Set<String> names;
 		private final Field field;
 		private final Object real;
 
 		Mute(Overlay overlay, Set<String> names) throws ReflectiveOperationException
 		{
 			this.overlay = overlay;
+			this.names = Set.copyOf(names);
 			field = field(overlay.getClass(), "config");
 			real = field.get(overlay);
 			final Class<?> type = field.getType();
@@ -233,9 +260,9 @@ abstract class Takeover
 			throw new NoSuchMethodException(setting.getName() + " is no switch");
 		}
 
-		boolean on(Overlay o)
+		boolean matches(Overlay o, Set<String> wanted)
 		{
-			return overlay == o;
+			return overlay == o && names.equals(wanted);
 		}
 
 		void undo() throws IllegalAccessException

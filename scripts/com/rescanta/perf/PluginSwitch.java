@@ -136,6 +136,10 @@ public class PluginSwitch
 				manager.setPluginEnabled(plugin, false);
 				manager.stopPlugin(plugin);
 			}
+			else if (to != null)
+			{
+				return name + ": expected on or off, got " + to;
+			}
 			return name + ": " + word(before) + " -> " + word(manager.isPluginActive(plugin));
 		}
 		return name + ": no such plugin";

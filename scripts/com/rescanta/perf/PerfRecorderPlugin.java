@@ -11,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
@@ -22,6 +24,9 @@ import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.Player;
+import net.runelite.api.WorldEntity;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
@@ -89,7 +94,10 @@ public class PerfRecorderPlugin extends Plugin
 	@Override
 	protected void startUp() throws IOException
 	{
-		Path dir = Paths.get(System.getProperty("perf.dir"));
+		String prop = System.getProperty("perf.dir");
+		Path dir = prop != null ? Paths.get(prop) : Paths.get(System.getProperty("user.home"), ".local/share/osrs-perf",
+			LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")));
+		Files.createDirectories(dir);
 		// A restart from the plugin list appends
 		frames = new BufferedOutputStream(Files.newOutputStream(dir.resolve("frames.bin"),
 			java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND));
@@ -313,11 +321,22 @@ public class PerfRecorderPlugin extends Plugin
 		Player me = client.getLocalPlayer();
 		if (me != null)
 		{
-			int region = WorldPoint.fromLocalInstance(client, me.getLocalLocation()).getRegionID();
-			if (region != lastRegion)
+			LocalPoint loc = me.getLocalLocation();
+			if (loc != null && !me.getWorldView().isTopLevel())
 			{
-				lastRegion = region;
-				event("region", region);
+				WorldView top = client.getTopLevelWorldView();
+				WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(me.getWorldView().getId());
+				loc = boat == null ? null : boat.transformToMainWorld(loc);
+			}
+			WorldPoint wp = loc == null ? null : WorldPoint.fromLocalInstance(client, loc);
+			if (wp != null)
+			{
+				int region = wp.getRegionID();
+				if (region != lastRegion)
+				{
+					lastRegion = region;
+					event("region", region);
+				}
 			}
 		}
 

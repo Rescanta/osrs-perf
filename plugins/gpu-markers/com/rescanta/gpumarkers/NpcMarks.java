@@ -80,6 +80,7 @@ final class NpcMarks extends Takeover
 	private Method getNames, specificColor;
 	/** For names already seen, what to write above the NPC: nothing for most. */
 	private final Map<String, String> names = new HashMap<>();
+	private final Map<String, String> cleanNames = new HashMap<>();
 	private int namesHash = Integer.MIN_VALUE;
 
 	private Object respawns;
@@ -153,6 +154,7 @@ final class NpcMarks extends Takeover
 		container = colors = config = respawns = null;
 		namesHash = Integer.MIN_VALUE;
 		names.clear();
+		cleanNames.clear();
 	}
 
 	private Object setting(String name)
@@ -392,7 +394,7 @@ final class NpcMarks extends Takeover
 	}
 
 	@Override
-	void onMap(Minimap to)
+	void onMap(MapPainter to)
 	{
 		if (!dots && !namesOnMap)
 		{
@@ -415,7 +417,11 @@ final class NpcMarks extends Takeover
 			}
 			if (namesOnMap)
 			{
-				to.text(n.getLocalLocation(), Text.removeTags(n.getName()), color.getRGB());
+				if (cleanNames.size() > 1000)
+				{
+					cleanNames.clear();
+				}
+				to.text(n.getLocalLocation(), cleanNames.computeIfAbsent(n.getName(), Text::removeTags), color.getRGB());
 			}
 		}
 	}

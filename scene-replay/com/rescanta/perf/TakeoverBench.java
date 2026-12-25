@@ -250,8 +250,13 @@ public final class TakeoverBench
 					System.out.println(Bench.memory("/proc/self/status", "RssAnon:", "RssShmem:") + " MB in memory");
 				}
 			}
+			final int err = glGetError();
 			System.out.printf("%d items, timers, tiles and outlines %s: ours %.1f us a frame, theirs %.1f us, gl error %d%n", items.size(), tiles[0] ? "on" : "off",
-				time[0] / 1e3 / n, time[1] / 1e3 / n, glGetError());
+				time[0] / 1e3 / n, time[1] / 1e3 / n, err);
+			if (err != 0)
+			{
+				System.exit(1);
+			}
 		}
 		System.exit(0);
 	}

@@ -2,6 +2,7 @@ package com.rescanta.perf;
 
 import com.google.common.collect.Multimap;
 import com.rescanta.gpumarkers.SceneHook;
+import java.awt.Graphics;
 import java.awt.Image;
 import java.awt.image.BufferedImage;
 import java.io.BufferedOutputStream;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
@@ -171,6 +173,14 @@ public class SceneRecorderPlugin extends Plugin implements SceneHook.Listener, S
 				}
 			});
 			w.shutdown();
+			try
+			{
+				w.awaitTermination(5, TimeUnit.SECONDS);
+			}
+			catch (InterruptedException e)
+			{
+				Thread.currentThread().interrupt();
+			}
 			log.info("Stopped recording the scene: {} frames, {} maps, {} pictures, {} boats in {}", frame, scenes, shots, boats.maps(), dir);
 			say(frame + " frames and " + shots + " pictures saved" + (boats.maps() > 0 ? ", " + boats.maps() + " boats" : ""));
 		});
@@ -524,7 +534,9 @@ public class SceneRecorderPlugin extends Plugin implements SceneHook.Listener, S
 	private static BufferedImage rgb(Image image)
 	{
 		final BufferedImage b = new BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_RGB);
-		b.getGraphics().drawImage(image, 0, 0, null);
+		final Graphics g = b.getGraphics();
+		g.drawImage(image, 0, 0, null);
+		g.dispose();
 		return b;
 	}
 
@@ -545,12 +557,29 @@ public class SceneRecorderPlugin extends Plugin implements SceneHook.Listener, S
 	private void grab(Shot s, String name)
 	{
 		final int target = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), source = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
-		final int buffer = glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-		glBindRenderbuffer(GL_RENDERBUFFER, buffer);
-		final int width = glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH), height = glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT);
+		final int type = glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+		final int attachment = glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+		final int prevRb = glGetInteger(GL_RENDERBUFFER_BINDING);
+		final int width, height, samples;
+		if (type == GL_TEXTURE)
+		{
+			final int prevTex = glGetInteger(GL_TEXTURE_BINDING_2D);
+			glBindTexture(GL_TEXTURE_2D, attachment);
+			width = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH);
+			height = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
+			samples = 0;
+			glBindTexture(GL_TEXTURE_2D, prevTex);
+		}
+		else
+		{
+			glBindRenderbuffer(GL_RENDERBUFFER, attachment);
+			width = glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH);
+			height = glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT);
+			samples = glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_SAMPLES);
+		}
 		if (name.startsWith("a"))
 		{
-			s.meta.append("picture ").append(width).append(' ').append(height).append(' ').append(glGetRenderbufferParameteri(GL_RENDERBUFFER, GL_RENDERBUFFER_SAMPLES)).append('\n');
+			s.meta.append("picture ").append(width).append(' ').append(height).append(' ').append(samples).append('\n');
 		}
 		if (resolveFbo == 0 || width != resolveWidth || height != resolveHeight)
 		{
@@ -566,7 +595,7 @@ public class SceneRecorderPlugin extends Plugin implements SceneHook.Listener, S
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo);
 			glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolveBuffer);
 		}
-		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+		glBindRenderbuffer(GL_RENDERBUFFER, prevRb);
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo);
 		glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -633,12 +662,13 @@ public class SceneRecorderPlugin extends Plugin implements SceneHook.Listener, S
 			return;
 		}
 		texturesSaved = true;
+		final int prev = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, id);
 		final int layers = glGetTexLevelParameteri(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH), width = glGetTexLevelParameteri(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_WIDTH);
 		final int filter = glGetTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER);
 		final ByteBuffer pixels = BufferUtils.createByteBuffer(layers * width * width * 4);
 		glGetTexImage(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, prev);
 		final byte[] bytes = new byte[pixels.remaining()];
 		pixels.get(bytes);
 		write(() ->

@@ -16,7 +16,7 @@ public final class MarkRenderer
 	private static final class Batch
 	{
 		private final int vao = glGenVertexArrays(), vbo = glGenBuffers();
-		private int count;
+		private int count, uploadedCount;
 		/** Snapshot of the last streamed upload so unchanged per-frame data skips glBufferData. */
 		private ByteBuffer last;
 
@@ -53,6 +53,7 @@ public final class MarkRenderer
 				glBindBuffer(GL_ARRAY_BUFFER, vbo);
 				glBufferData(GL_ARRAY_BUFFER, records, usage);
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				uploadedCount = count;
 				if (usage == GL_STREAM_DRAW)
 				{
 					remember(records);
@@ -63,7 +64,7 @@ public final class MarkRenderer
 
 		private boolean same(ByteBuffer records, int count)
 		{
-			return this.count == count && last != null && last.limit() == records.remaining() && last.equals(records);
+			return uploadedCount == count && last != null && last.limit() == records.remaining() && last.equals(records);
 		}
 
 		private void remember(ByteBuffer records)
@@ -94,7 +95,7 @@ public final class MarkRenderer
 		{
 			glDeleteVertexArrays(vao);
 			glDeleteBuffers(vbo);
-			count = 0;
+			count = uploadedCount = 0;
 		}
 	}
 
@@ -184,25 +185,14 @@ public final class MarkRenderer
 
 		Program(String vert, String frag)
 		{
-			final int v = shader(GL_VERTEX_SHADER, source(MarkRenderer.class, vert + ".vert")
-				.replace("//CAMERA", (water ? "#define WATER\n" : "") + source(MarkRenderer.class, "camera.glsl")));
 			String f = source(MarkRenderer.class, frag + ".frag");
 			if (colorBlindMode > 0)
 			{
 				// RuneLite's own filter, so that marks change like the ground
 				f = f.replace("//COLORBLIND", "#define COLORBLIND_MODE " + colorBlindMode + "\n" + source(GpuPlugin.class, "colorblind.glsl"));
 			}
-			final int s = shader(GL_FRAGMENT_SHADER, f);
-			id = glCreateProgram();
-			glAttachShader(id, v);
-			glAttachShader(id, s);
-			glLinkProgram(id);
-			glDeleteShader(v);
-			glDeleteShader(s);
-			if (glGetProgrami(id, GL_LINK_STATUS) == 0)
-			{
-				throw new IllegalStateException(glGetProgramInfoLog(id));
-			}
+			id = link(source(MarkRenderer.class, vert + ".vert")
+				.replace("//CAMERA", (water ? "#define WATER\n" : "") + source(MarkRenderer.class, "camera.glsl")), f);
 			view = uniform("view");
 			camera = uniform("camera");
 			half = uniform("halfSize");
@@ -307,6 +297,21 @@ public final class MarkRenderer
 		glActiveTexture(unit);
 	}
 
+	static int link(String vert, String frag)
+	{
+		final int v = shader(GL_VERTEX_SHADER, vert), f = shader(GL_FRAGMENT_SHADER, frag), id = glCreateProgram();
+		glAttachShader(id, v);
+		glAttachShader(id, f);
+		glLinkProgram(id);
+		glDeleteShader(v);
+		glDeleteShader(f);
+		if (glGetProgrami(id, GL_LINK_STATUS) == 0)
+		{
+			throw new IllegalStateException(glGetProgramInfoLog(id));
+		}
+		return id;
+	}
+
 	private static int shader(int type, String source)
 	{
 		final int s = glCreateShader(type);
@@ -319,7 +324,7 @@ public final class MarkRenderer
 		return s;
 	}
 
-	private static String source(Class<?> near, String name)
+	static String source(Class<?> near, String name)
 	{
 		try (InputStream in = near.getResourceAsStream(name))
 		{

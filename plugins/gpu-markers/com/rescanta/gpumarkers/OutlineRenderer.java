@@ -9,7 +9,7 @@ import static org.lwjgl.opengl.GL33C.*;
 final class OutlineRenderer
 {
 	/** Every card that runs the GPU plugin has 4; the shader takes 8 at most. */
-	private static final int SAMPLES = Math.min(8, glGetInteger(GL_MAX_INTEGER_SAMPLES));
+	private final int samples = Math.min(8, glGetInteger(GL_MAX_INTEGER_SAMPLES));
 	private static final int[] ZERO = new int[4];
 	private static final int SUMMARY_UNIT = MarkRenderer.UNIT + 1, COARSE_UNIT = MarkRenderer.UNIT + 2;
 
@@ -21,7 +21,7 @@ final class OutlineRenderer
 	private final int corners = glGenBuffers(), triangles = glGenBuffers();
 	private final int framebuffer = glGenFramebuffers(), summaryFbo = glGenFramebuffers(), coarseFbo = glGenFramebuffers();
 	private int texture, summaryTex, coarseTex, width, height, coarseWidth, coarseHeight;
-	private final float[] places = new float[SAMPLES * 2];
+	private final float[] places = new float[samples * 2];
 	private final FloatBuffer uniformBuf = ByteBuffer.allocateDirect(Outlines.PASS * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
 
 	OutlineRenderer(MarkRenderer from)
@@ -53,7 +53,7 @@ final class OutlineRenderer
 		final int prev = glGetInteger(GL_CURRENT_PROGRAM);
 		glUseProgram(summarize.id);
 		glUniform1i(summarize.uniform("mask"), MarkRenderer.UNIT);
-		glUniform1i(summarize.uniform("samples"), SAMPLES);
+		glUniform1i(summarize.uniform("samples"), samples);
 		glUniform1f(sDiv, 1f);
 		glUseProgram(coarsen.id);
 		glUniform1i(coarsen.uniform("summary"), SUMMARY_UNIT);
@@ -62,7 +62,7 @@ final class OutlineRenderer
 		glUniform1i(lines.uniform("mask"), MarkRenderer.UNIT);
 		glUniform1i(lines.uniform("summary"), SUMMARY_UNIT);
 		glUniform1i(lines.uniform("coarse"), COARSE_UNIT);
-		glUniform1i(lines.uniform("samples"), SAMPLES);
+		glUniform1i(lines.uniform("samples"), samples);
 		glUseProgram(prev);
 
 		glBindVertexArray(vao);
@@ -84,20 +84,17 @@ final class OutlineRenderer
 		{
 			return;
 		}
-		width = w;
-		height = h;
-		coarseWidth = (w + 3) >> 2;
-		coarseHeight = (h + 3) >> 2;
+		final int cw = (w + 3) >> 2, ch = (h + 3) >> 2;
 
 		glDeleteTextures(texture);
 		texture = glGenTextures();
 		glActiveTexture(GL_TEXTURE0 + MarkRenderer.UNIT);
 		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, texture);
-		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SAMPLES, GL_R32UI, w, h, true);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_R32UI, w, h, true);
 		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D_MULTISAMPLE, texture, 0);
 		checkFbo("outline mask");
 		final float[] place = new float[2];
-		for (int i = 0; i < SAMPLES; i++)
+		for (int i = 0; i < samples; i++)
 		{
 			glGetMultisamplefv(GL_SAMPLE_POSITION, i, place);
 			places[i * 2] = place[0];
@@ -121,10 +118,15 @@ final class OutlineRenderer
 		glBindTexture(GL_TEXTURE_2D, coarseTex);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16UI, coarseWidth, coarseHeight, 0, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16UI, cw, ch, 0, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarseFbo);
 		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarseTex, 0);
 		checkFbo("outline coarse");
+
+		width = w;
+		height = h;
+		coarseWidth = cw;
+		coarseHeight = ch;
 
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
 		final int prev = glGetInteger(GL_CURRENT_PROGRAM);
@@ -158,8 +160,14 @@ final class OutlineRenderer
 	/** Depth test and face culling are off. */
 	void draw(Outlines from, int[] viewport)
 	{
+		// The viewport may begin outside of the picture; skip when minimized
+		final int mw = viewport[2] + 2 * viewport[0], mh = viewport[3] + 2 * viewport[1];
+		if (mw <= 0 || mh <= 0)
+		{
+			return;
+		}
 		final int target = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), unit = glGetInteger(GL_ACTIVE_TEXTURE);
-		final boolean blend = glIsEnabled(GL_BLEND);
+		final boolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
 		try
 		{
 			glBindVertexArray(vao);
@@ -173,8 +181,11 @@ final class OutlineRenderer
 				final int count = Math.min(Outlines.PASS, from.count() - first);
 				final int start = from.end(first), end = from.end(first + count);
 
-				// The viewport may begin outside of the picture
-				mask(viewport[2] + 2 * viewport[0], viewport[3] + 2 * viewport[1]);
+				if (scissor)
+				{
+					glDisable(GL_SCISSOR_TEST);
+				}
+				mask(mw, mh);
 				glClearBufferuiv(GL_COLOR, 0, ZERO);
 				glDisable(GL_BLEND);
 				glEnable(GL_COLOR_LOGIC_OP);
@@ -211,6 +222,10 @@ final class OutlineRenderer
 				// Outline composite into scene framebuffer
 				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
 				glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+				if (scissor)
+				{
+					glEnable(GL_SCISSOR_TEST);
+				}
 				if (blend)
 				{
 					glEnable(GL_BLEND);
@@ -236,6 +251,14 @@ final class OutlineRenderer
 		{
 			glLogicOp(GL_COPY);
 			glDisable(GL_COLOR_LOGIC_OP);
+			if (scissor)
+			{
+				glEnable(GL_SCISSOR_TEST);
+			}
+			else
+			{
+				glDisable(GL_SCISSOR_TEST);
+			}
 			if (blend)
 			{
 				glEnable(GL_BLEND);

@@ -133,7 +133,8 @@ final class AgilityMarks extends Takeover
 		{
 			return false;
 		}
-		final ObjectComposition now = client.getObjectDefinition(id).getImpostor();
+		final ObjectComposition def = client.getObjectDefinition(id);
+		final ObjectComposition now = def != null && def.getImpostorIds() != null ? def.getImpostor() : null;
 		return now != null && now.getId() == ObjectID.GRAVEYARD_POR_STEPPINGSTONE_DANGEROUS;
 	}
 

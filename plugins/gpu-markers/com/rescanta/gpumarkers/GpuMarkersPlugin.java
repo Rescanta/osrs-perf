@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +17,11 @@ import net.runelite.api.WorldView;
 import net.runelite.api.events.BeforeRender;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemDespawned;
+import net.runelite.api.events.ItemSpawned;
+import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WorldViewLoaded;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.RuneLiteConfig;
@@ -52,7 +57,7 @@ import net.runelite.client.ui.overlay.OverlayManager;
 	conflicts = "Fast Ground Markers",
 	enabledByDefault = false
 )
-public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
+public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap.Source
 {
 	@Inject
 	private Client client;
@@ -84,6 +89,9 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	@Inject
 	private SpriteManager spriteManager;
 
+	@Inject
+	private ScheduledExecutorService executor;
+
 	/** A plugin whose marks we can draw, and what we hold of it while we do. */
 	private static final class Held
 	{
@@ -93,6 +101,8 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		private Takeover.Mute mute;
 		/** Its overlay on the minimap, if we draw that too. */
 		private Overlay map;
+		/** Whether its minimap overlay class was found, so drawing its minimap marks will not double-draw. */
+		private boolean mapOk;
 		/** Not built as we know it: leave it alone until it is started again. */
 		private Plugin strange;
 
@@ -117,6 +127,8 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	private final MapMarks stillOnMap = new MapMarks();
 	private boolean mapChanged = true;
 	private int mapX, mapY;
+	private GpuMap gpuMap;
+	private boolean mapBroken;
 
 	private void readConfig()
 	{
@@ -154,12 +166,16 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 				new Held(new BelowCharacters())
 			);
 		}
-		scene = new MarkScene(client, configManager.getConfig(GpuPluginConfig.class), () -> runeLiteConfig.dynamicOverlayFont().getFont(), this);
+		final GpuPluginConfig gpuConfig = configManager.getConfig(GpuPluginConfig.class);
+		scene = new MarkScene(client, gpuConfig, () -> runeLiteConfig.dynamicOverlayFont().getFont(), this);
+		gpuMap = new GpuMap(client, hook, spriteManager, gpuConfig, executor, this);
+		mapBroken = false;
 		clientThread.invoke(() ->
 		{
 			readConfig();
 			running = true;
 			hook.add(scene);
+			hook.add(gpuMap);
 			hook.setFastCharacters(config.fastCharacters());
 			look();
 		});
@@ -169,15 +185,35 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	protected void shutDown()
 	{
 		running = false;
+		final MarkScene oldScene = scene;
+		final GpuMap oldMap = gpuMap;
 		// At once: a plugin starting right after this one may want the overlays
 		look();
 		clientThread.invoke(() ->
 		{
 			if (hook.active())
 			{
-				scene.free();
+				if (oldScene != null)
+				{
+					oldScene.free();
+				}
+				if (oldMap != null)
+				{
+					oldMap.free();
+				}
 			}
-			hook.remove(scene);
+			else if (oldMap != null)
+			{
+				oldMap.stop();
+			}
+			if (oldMap != null)
+			{
+				hook.remove(oldMap);
+			}
+			if (oldScene != null)
+			{
+				hook.remove(oldScene);
+			}
 		});
 	}
 
@@ -218,6 +254,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		{
 			check(true);
 			again();
+			gpuMap.checkAgain();
 		}
 	}
 
@@ -232,7 +269,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 				{
 					take(h);
 				}
-				catch (ReflectiveOperationException | RuntimeException e)
+				catch (ReflectiveOperationException | RuntimeException | LinkageError e)
 				{
 					strange(h, active(h.marks.plugin), e);
 				}
@@ -269,7 +306,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 				{
 					what.accept(h.marks);
 				}
-				catch (RuntimeException e)
+				catch (RuntimeException | LinkageError e)
 				{
 					strange(h, active(h.marks.plugin), e);
 				}
@@ -325,6 +362,12 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 	{
 		clientThread.invokeLater(() ->
 		{
+			if (!running)
+			{
+				return;
+			}
+			readConfig();
+			hook.setFastCharacters(config.fastCharacters());
 			look();
 			settings(null);
 		});
@@ -343,6 +386,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 			{
 				case GpuPluginConfig.GROUP:
 					scene.settingsChanged();
+					gpuMap.settingsChanged();
 					break;
 				case RuneLiteConfig.GROUP_NAME:
 					if ("fontType".equals(event.getKey()))
@@ -390,6 +434,18 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		{
 			overlayManager.add(mapOverlay);
 		}
+		if (gpuMap != null)
+		{
+			overlayManager.remove(gpuMap.hole);
+			overlayManager.remove(gpuMap.below);
+			final boolean sharp = on && config.wholeMinimap() && !mapBroken;
+			gpuMap.setEnabled(sharp);
+			if (sharp)
+			{
+				overlayManager.add(gpuMap.hole);
+				overlayManager.add(gpuMap.below);
+			}
+		}
 		for (Held h : held)
 		{
 			final Plugin from = on && h.marks.wanted(config) ? active(h.marks.plugin) : null;
@@ -401,6 +457,11 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 					{
 						h.marks.start(from);
 						h.marks.settings();
+						h.mapOk = h.marks.hasMapOverlay(from.getClass().getClassLoader());
+						if (h.marks.mapOverlay() != null && !h.mapOk)
+						{
+							log.warn("Minimap overlay {} not found for {}, leaving its minimap marks to it", h.marks.mapOverlay(), from.getName());
+						}
 						h.on = true;
 						log.info("Drawing for {}", from.getName());
 					}
@@ -444,19 +505,28 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		}
 		else
 		{
-			h.aside.forEach(overlayManager::add);
+			for (Overlay o : h.aside)
+			{
+				if (h.marks.overlayThere(o))
+				{
+					overlayManager.add(o);
+				}
+			}
 			h.aside.clear();
 		}
-		if (!config.minimap() && h.map != null)
+		if ((!config.minimap() || !h.mapOk) && h.map != null)
 		{
-			overlayManager.add(h.map);
+			if (h.marks.overlayThere(h.map))
+			{
+				overlayManager.add(h.map);
+			}
 			h.map = null;
 		}
 		final Overlay[] found = {null};
 		overlayManager.removeIf(o ->
 		{
 			final String name = o.getClass().getName();
-			if (config.minimap() && name.equals(h.marks.mapOverlay()))
+			if (config.minimap() && h.mapOk && h.marks.drawsMap(name))
 			{
 				h.map = o;
 				return true;
@@ -473,7 +543,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 			found[0] = o;
 			return false;
 		});
-		if (found[0] != null && (h.mute == null || !h.mute.on(found[0])))
+		if (found[0] != null && (h.mute == null || !h.mute.matches(found[0], muted)))
 		{
 			unmute(h);
 			h.mute = new Takeover.Mute(found[0], muted);
@@ -498,6 +568,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 			}
 		}
 		h.map = null;
+		h.mapOk = false;
 		h.aside.clear();
 		h.on = false;
 		h.marks.stop();
@@ -559,26 +630,95 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 
 	private synchronized void drawMap(Graphics2D graphics)
 	{
-		final WorldView wv = client.getTopLevelWorldView();
-		if (!drawing || wv == null || !minimap.begin(client, spriteManager, graphics))
+		// The new minimap has them already
+		if (!drawing || client.getTopLevelWorldView() == null || gpuMap.open() || !minimap.begin(client, spriteManager, graphics))
 		{
 			return;
 		}
+		minimap.draw(still());
+		moving(minimap);
+	}
+
+	@Override
+	public synchronized MapMarks still()
+	{
+		final WorldView wv = client.getTopLevelWorldView();
 		if (mapChanged || wv.getBaseX() != mapX || wv.getBaseY() != mapY)
 		{
 			mapChanged = false;
 			mapX = wv.getBaseX();
 			mapY = wv.getBaseY();
 			stillOnMap.clear();
-			stillOnMap(wv);
-			for (WorldEntity boat : wv.worldEntities())
+			if (config.minimap())
 			{
-				stillOnMap(boat.getWorldView());
+				stillOnMap(wv);
+				if (wv.worldEntities() != null)
+				{
+					for (WorldEntity boat : wv.worldEntities())
+					{
+						stillOnMap(boat.getWorldView());
+					}
+				}
 			}
 			stillOnMap.done();
 		}
-		minimap.draw(stillOnMap);
-		each(marks -> marks.onMap(minimap));
+		return stillOnMap;
+	}
+
+	@Override
+	public synchronized void moving(MapPainter to)
+	{
+		if (config.minimap())
+		{
+			eachMap(marks -> marks.onMap(to));
+		}
+	}
+
+	private void eachMap(Consumer<Takeover> what)
+	{
+		for (Held h : held)
+		{
+			if (h.on && h.mapOk)
+			{
+				try
+				{
+					what.accept(h.marks);
+				}
+				catch (RuntimeException | LinkageError e)
+				{
+					strange(h, active(h.marks.plugin), e);
+				}
+			}
+		}
+	}
+
+	@Override
+	public void mapFailed(Throwable t)
+	{
+		log.error("The new minimap does not work here, the game's own stays", t);
+		mapBroken = true;
+		look();
+	}
+
+	@Subscribe
+	public void onVarbitChanged(VarbitChanged event)
+	{
+		if (event.getVarbitId() == VarbitID.MINIMAP_STATE)
+		{
+			gpuMap.checkAgain();
+		}
+	}
+
+	@Subscribe
+	public void onItemSpawned(ItemSpawned event)
+	{
+		gpuMap.itemsChanged();
+	}
+
+	@Subscribe
+	public void onItemDespawned(ItemDespawned event)
+	{
+		gpuMap.itemsChanged();
 	}
 
 	private void stillOnMap(WorldView view)
@@ -586,7 +726,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source
 		if (view != null)
 		{
 			stillOnMap.on(view);
-			each(marks -> marks.stillOnMap(stillOnMap, view));
+			eachMap(marks -> marks.stillOnMap(stillOnMap, view));
 		}
 	}
 

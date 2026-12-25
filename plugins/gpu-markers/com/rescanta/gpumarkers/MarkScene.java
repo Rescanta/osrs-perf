@@ -61,7 +61,7 @@ public final class MarkScene implements SceneHook.Listener
 	private MarkRenderer renderer;
 	private Letters letters;
 	private Ground ground;
-	private boolean changed = true, settings = true;
+	private volatile boolean changed = true, decksChanged = true, settings = true;
 
 	/** The marks on a boat. */
 	private static final class Deck
@@ -95,15 +95,11 @@ public final class MarkScene implements SceneHook.Listener
 		this.source = source;
 	}
 
-	/** Marks, plane or map. */
+	/** Marks, plane or map. Safe from any thread; decks are marked dirty on the client thread. */
 	public void changed()
 	{
 		changed = true;
-		for (Deck d : decks.values())
-		{
-			d.changed = true;
-			d.bare = -1;
-		}
+		decksChanged = true;
 	}
 
 	/** Settings of the GPU plugin, or the font. */
@@ -117,9 +113,15 @@ public final class MarkScene implements SceneHook.Listener
 	{
 		renderer = null;
 		decks.clear();
-		settings = changed = true;
+		settings = changed = decksChanged = true;
 		otherMatrix = null;
 		water = null;
+	}
+
+	@Override
+	public void detached()
+	{
+		free();
 	}
 
 	@Override
@@ -175,7 +177,8 @@ public final class MarkScene implements SceneHook.Listener
 			WorldEntity boat = null;
 			if (!player.getWorldView().isTopLevel())
 			{
-				boat = client.getTopLevelWorldView().worldEntities().byIndex(player.getWorldView().getId());
+				final WorldView top = client.getTopLevelWorldView();
+				boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(player.getWorldView().getId());
 				at = boat == null ? null : boat.transformToMainWorld(at);
 			}
 			if (at != null)
@@ -208,6 +211,15 @@ public final class MarkScene implements SceneHook.Listener
 		if (letters.overflowed())
 		{
 			changed();
+		}
+		if (decksChanged)
+		{
+			decksChanged = false;
+			for (Deck d : decks.values())
+			{
+				d.changed = true;
+				d.bare = -1;
+			}
 		}
 		if (changed)
 		{
@@ -353,10 +365,13 @@ public final class MarkScene implements SceneHook.Listener
 	{
 		if (renderer != null && ground != null)
 		{
-			// If moving() wrapped the glyph atlas, re-bake still labels before drawing so they never render garbled for a frame
+			// If moving() wrapped the glyph atlas, re-bake still and moving labels before drawing so none render garbled
 			if (letters.overflowed())
 			{
 				bake();
+				moving.start(ground, client.getTopLevelWorldView(), letters, x, y, distance);
+				source.moving(moving);
+				renderer.main.moving(moving);
 				for (Deck d : decks.values())
 				{
 					if (d.seen == frame)
@@ -364,6 +379,9 @@ public final class MarkScene implements SceneHook.Listener
 						still.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
 						source.still(still);
 						d.part.still(still);
+						moving.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
+						source.moving(moving);
+						d.part.moving(moving);
 					}
 					else
 					{

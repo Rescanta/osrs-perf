@@ -4,6 +4,7 @@ import java.awt.Color;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.Objects;
 import net.runelite.api.Client;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
@@ -139,6 +140,7 @@ final class RadiusTiles extends Takeover
 			now = now * 31 + ((boolean) get(shown, m) ? 1 : 0);
 			now = now * 31 + call(getWorldPoint, m).hashCode();
 			now = now * 31 + (int) get(npcId, m);
+			now = now * 31 + Objects.hashCode(get(attackType, m));
 			for (Kind k : new Kind[]{retreat, aggression, most, wander, spawn})
 			{
 				now = now * 31 + (k.on(m) ? k.radius(m) * 31 + k.colour(m) : 0);
@@ -151,7 +153,8 @@ final class RadiusTiles extends Takeover
 
 	private boolean melee(Object marker)
 	{
-		return "MELEE".equals(((Enum<?>) get(attackType, marker)).name());
+		final Object type = get(attackType, marker);
+		return type instanceof Enum<?> && "MELEE".equals(((Enum<?>) type).name());
 	}
 
 	@Override
@@ -182,7 +185,7 @@ final class RadiusTiles extends Takeover
 	}
 
 	@Override
-	void onMap(Minimap to)
+	void onMap(MapPainter to)
 	{
 		if (onMap)
 		{
@@ -255,7 +258,12 @@ final class RadiusTiles extends Takeover
 					continue;
 				}
 				final WorldPoint p = npc.getWorldLocation();
-				final int size = npc.getComposition().getSize();
+				final NPCComposition comp = npc.getComposition();
+				if (comp == null)
+				{
+					continue;
+				}
+				final int size = comp.getSize();
 				if (doInter)
 				{
 					square(to, wv, p, m, interaction, size, false);

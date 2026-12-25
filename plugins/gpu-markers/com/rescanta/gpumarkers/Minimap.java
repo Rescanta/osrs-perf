@@ -4,6 +4,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -20,6 +21,7 @@ import net.runelite.api.SpriteID;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetInfo;
@@ -33,9 +35,11 @@ import net.runelite.client.game.SpriteManager;
  * Lines are exact to a fraction of a pixel, so they turn and move with the map instead of jumping, and end at its
  * edge. Dots are where the game's own dots are, to the pixel, and look as RuneLite draws them.
  */
-public final class Minimap extends MapMarks
+public final class Minimap extends MapPainter
 {
 	private static final int TILE = Perspective.LOCAL_TILE_SIZE, DOT = 4;
+	/** Where Compact Orbs has its map, and what tells the game to paint a map there. */
+	private static final int APART_IN = InterfaceID.StatBoostsHud.UNIVERSE, MAP = 1338;
 	/** On a boat, tiles between the points its place is worked out from. RuneLite rounds them to 1/128 tile. */
 	private static final int APART = 16;
 	/** In pixels: longer lines are exact, which shows more than a few half covered pixels. */
@@ -57,7 +61,7 @@ public final class Minimap extends MapMarks
 	private int sin, cos, reach;
 	/** From tiles of the scene to pixels of the map: x and y for a step along x, a step along y, and the start. */
 	private float xx, xy, yx, yy, startX, startY;
-	private final Way alongX = new Way(), alongY = new Way();
+	private final Way alongX = new Way(), alongY = new Way(), snapped = new Way();
 	private boolean straight, placed;
 
 	/** Lines along one side of a tile. All of them have the same slope. */
@@ -119,6 +123,7 @@ public final class Minimap extends MapMarks
 	private Map<WorldView, Lines[]> keptLines;
 
 	private Stamp dot;
+	private Object dotHints;
 	private final Map<String, Stamp> texts = new HashMap<>();
 	private Font font;
 	private Graphics2D graphics;
@@ -130,45 +135,97 @@ public final class Minimap extends MapMarks
 	{
 		this.client = client;
 		final boolean resized = client.isResized();
-		final Widget map = client.getWidget(!resized ? WidgetInfo.FIXED_VIEWPORT_MINIMAP_DRAW_AREA
-			: client.getVarbitValue(VarbitID.RESIZABLE_STONE_ARRANGEMENT) == 1 ? WidgetInfo.RESIZABLE_MINIMAP_DRAW_AREA
-			: WidgetInfo.RESIZABLE_MINIMAP_STONES_DRAW_AREA);
-		final CameraFocusableEntity focus = client.getCameraFocusEntity();
-		if (map == null || focus == null || map.isHidden() || map.getWidth() <= 0 || map.getHeight() <= 0)
+		final Widget map = widget(client);
+		final LocalPoint middle = map == null ? null : middle(client);
+		final double zoom = client.getMinimapZoom();
+		final BufferProvider picture = client.getBufferProvider();
+		if (middle == null || zoom <= 0 || picture == null || picture.getPixels() == null)
 		{
 			return false;
 		}
-		LocalPoint middle = focus.getCameraFocus();
-		if (middle.getWorldView() != WorldView.TOPLEVEL)
-		{
-			final WorldEntity boat = client.getTopLevelWorldView().worldEntities().byIndex(focus.getWorldView().getId());
-			if (boat != null)
-			{
-				middle = boat.transformToMainWorld(middle);
-			}
-		}
 		if (!shaped || wide != map.getWidth() || high != map.getHeight() || this.resized != resized)
 		{
-			final BufferedImage mask = sprites.getSprite(resized ? SpriteID.RESIZEABLE_MODE_MINIMAP_ALPHA_MASK : SpriteID.FIXED_MODE_MINIMAP_ALPHA_MASK, 0);
+			final BufferedImage mask = mask(client, sprites);
 			this.resized = resized;
 			shape(map.getWidth(), map.getHeight(), mask);
 			// Not loaded yet: round for now, and asked again
 			shaped = mask != null;
 		}
-		final BufferProvider picture = client.getBufferProvider();
 		final Point at = map.getCanvasLocation();
 		begin(picture.getPixels(), picture.getWidth(), picture.getHeight(), at.getX(), at.getY(), middle.getX(), middle.getY(),
-			client.getMinimapZoom(), client.getCameraYawTarget(), graphics);
+			zoom, client.getCameraYawTarget(), graphics);
 		return true;
 	}
 
-	/** Its size, and a picture of what is cut off: everything in the colour of its corner. */
-	public void shape(int width, int height, BufferedImage mask)
+	/** Of the minimap, or null if there is none to be seen. */
+	static Widget widget(Client client)
 	{
-		wide = width;
-		high = height;
+		final Widget map = client.getWidget(!client.isResized() ? WidgetInfo.FIXED_VIEWPORT_MINIMAP_DRAW_AREA
+			: client.getVarbitValue(VarbitID.RESIZABLE_STONE_ARRANGEMENT) == 1 ? WidgetInfo.RESIZABLE_MINIMAP_DRAW_AREA
+			: WidgetInfo.RESIZABLE_MINIMAP_STONES_DRAW_AREA);
+		return seen(map) ? map : client.isResized() ? apart(client) : null;
+	}
+
+	/** Compact Orbs can hide the game's map and put up another, apart from the orbs, in an interface that is empty on a computer. */
+	private static Widget apart(Client client)
+	{
+		final Widget from = client.getWidget(APART_IN);
+		final Widget[] parts = from == null || from.isHidden() ? null : from.getChildren();
+		if (parts != null)
+		{
+			for (Widget w : parts)
+			{
+				if (w != null && w.getContentType() == MAP && seen(w))
+				{
+					return w;
+				}
+			}
+		}
+		return null;
+	}
+
+	static boolean isApart(Widget map)
+	{
+		return map != null && map.getId() == APART_IN;
+	}
+
+	private static boolean seen(Widget map)
+	{
+		return map != null && !map.isHidden() && map.getWidth() > 0 && map.getHeight() > 0;
+	}
+
+	/** What the minimap is centred on, on the main map. */
+	static LocalPoint middle(Client client)
+	{
+		final CameraFocusableEntity focus = client.getCameraFocusEntity();
+		if (focus == null)
+		{
+			return null;
+		}
+		final LocalPoint middle = focus.getCameraFocus();
+		if (middle != null && middle.getWorldView() != WorldView.TOPLEVEL)
+		{
+			final WorldView top = client.getTopLevelWorldView();
+			final WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(focus.getWorldView().getId());
+			if (boat != null)
+			{
+				return boat.transformToMainWorld(middle);
+			}
+		}
+		return middle;
+	}
+
+	/** What is cut off, or null while it is not loaded. */
+	static BufferedImage mask(Client client, SpriteManager sprites)
+	{
+		return sprites.getSprite(client.isResized() ? SpriteID.RESIZEABLE_MODE_MINIMAP_ALPHA_MASK : SpriteID.FIXED_MODE_MINIMAP_ALPHA_MASK, 0);
+	}
+
+	/** Which pixels can be seen, row by row. */
+	static boolean[] inside(int width, int height, BufferedImage mask)
+	{
 		final boolean fits = mask != null && mask.getWidth() == width && mask.getHeight() == height;
-		inside = new boolean[width * height];
+		final boolean[] inside = new boolean[width * height];
 		for (int y = 0; y < height; y++)
 		{
 			for (int x = 0; x < width; x++)
@@ -177,6 +234,15 @@ public final class Minimap extends MapMarks
 				inside[y * width + x] = fits ? mask.getRGB(x, y) != mask.getRGB(0, 0) : dx * dx + dy * dy < 1;
 			}
 		}
+		return inside;
+	}
+
+	/** Its size, and a picture of what is cut off: everything in the colour of its corner. */
+	public void shape(int width, int height, BufferedImage mask)
+	{
+		wide = width;
+		high = height;
+		inside = inside(width, height, mask);
 		cover = new byte[width * height + 8];
 		minX = minY = Integer.MAX_VALUE;
 		maxX = maxY = -1;
@@ -205,8 +271,9 @@ public final class Minimap extends MapMarks
 		double x0 = 0, y0 = 0, ax = TILE, ay = 0, bx = 0, by = TILE;
 		if (view != null && !view.isTopLevel())
 		{
-			final WorldEntity boat = client.getTopLevelWorldView().worldEntities().byIndex(view.getId());
-			if (boat == null)
+			final WorldView top = client.getTopLevelWorldView();
+			final WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(view.getId());
+			if (boat == null || boat.isHiddenForOverlap())
 			{
 				return false;
 			}
@@ -261,11 +328,8 @@ public final class Minimap extends MapMarks
 		for (WorldView view : lines.keySet())
 		{
 			final boolean there = place(view);
-			for (float f : new float[]{there ? xx : 0, xy, yx, yy, startX, startY})
-			{
-				same &= keptPlaces[n] == f;
-				keptPlaces[n++] = f;
-			}
+			same &= checkPlace(n, there);
+			n += 6;
 		}
 		if (!same)
 		{
@@ -280,6 +344,22 @@ public final class Minimap extends MapMarks
 		{
 			blend(left + (keptAt[i] & 0xFFF), top + (keptAt[i] >> 12), keptColor[i], keptCover[i]);
 		}
+	}
+
+	private boolean checkPlace(int n, boolean there)
+	{
+		final float first = there ? xx : Float.NaN;
+		final boolean same = there
+			? keptPlaces[n] == xx && keptPlaces[n + 1] == xy && keptPlaces[n + 2] == yx
+				&& keptPlaces[n + 3] == yy && keptPlaces[n + 4] == startX && keptPlaces[n + 5] == startY
+			: Float.isNaN(keptPlaces[n]);
+		keptPlaces[n] = first;
+		keptPlaces[n + 1] = xy;
+		keptPlaces[n + 2] = yx;
+		keptPlaces[n + 3] = yy;
+		keptPlaces[n + 4] = startX;
+		keptPlaces[n + 5] = startY;
+		return same;
 	}
 
 	private void draw(WorldView view, Lines[] all)
@@ -304,19 +384,33 @@ public final class Minimap extends MapMarks
 		placed = place(view);
 	}
 
+	private boolean batching;
+
 	@Override
 	public void line(int x0, int y0, int x1, int y1, int argb)
 	{
 		if (placed && argb >>> 24 > Network.INVISIBLE)
 		{
 			trace(x0, y0, x1, y1);
+			if (!batching)
+			{
+				paint(argb);
+			}
 		}
 	}
 
 	@Override
 	public void square(int west, int south, int size, boolean cut, int argb)
 	{
-		super.square(west, south, size, cut, argb);
+		batching = true;
+		try
+		{
+			super.square(west, south, size, cut, argb);
+		}
+		finally
+		{
+			batching = false;
+		}
 		paint(argb);
 	}
 
@@ -325,6 +419,7 @@ public final class Minimap extends MapMarks
 	{
 		float x0 = startX + tileX0 * xx + tileY0 * yx, y0 = startY + tileX0 * xy + tileY0 * yy;
 		float x1 = startX + tileX1 * xx + tileY1 * yx, y1 = startY + tileX1 * xy + tileY1 * yy;
+		Way w = tileY0 == tileY1 ? alongX : alongY;
 		if (straight || Math.abs(x1 - x0) < SHORT && Math.abs(y1 - y0) < SHORT)
 		{
 			// On whole pixels: sharp, also where a tile is only two pixels large
@@ -332,8 +427,26 @@ public final class Minimap extends MapMarks
 			x1 = (float) Math.floor(x1) + 0.5f;
 			y0 = (float) Math.floor(y0) + 0.5f;
 			y1 = (float) Math.floor(y1) + 0.5f;
+			if (!straight)
+			{
+				final float dx = x1 - x0, dy = y1 - y0;
+				if (dx == 0 && dy == 0)
+				{
+					final int px = (int) x0, py = (int) y0;
+					if (px >= 0 && px < wide && py >= 0 && py < high)
+					{
+						cover(py * wide + px, 255);
+						minX = Math.min(minX, px);
+						maxX = Math.max(maxX, px);
+						minY = Math.min(minY, py);
+						maxY = Math.max(maxY, py);
+					}
+					return;
+				}
+				snapped.set(dx, dy);
+				w = snapped;
+			}
 		}
-		final Way w = tileY0 == tileY1 ? alongX : alongY;
 		// Along the longer direction (a) pixel by pixel, and across it (b) those that are close enough
 		final boolean flat = w.flat, up = flat ? x0 < x1 : y0 < y1;
 		final float lowA = up ? flat ? x0 : y0 : flat ? x1 : y1, highA = up ? flat ? x1 : y1 : flat ? x0 : y0;
@@ -493,15 +606,19 @@ public final class Minimap extends MapMarks
 	/** Where the game has its dot for something at this place, to the pixel. False if it is too far away. */
 	private boolean spot(LocalPoint at)
 	{
+		if (at == null)
+		{
+			return false;
+		}
 		if (at.getWorldView() != WorldView.TOPLEVEL)
 		{
-			final Point p = Perspective.localToMinimap(client, at);
-			if (p != null)
+			final WorldView top = client == null ? null : client.getTopLevelWorldView();
+			final WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(at.getWorldView());
+			at = boat == null || boat.isHiddenForOverlap() ? null : boat.transformToMainWorld(at);
+			if (at == null)
 			{
-				spotX = p.getX();
-				spotY = p.getY();
+				return false;
 			}
-			return p != null;
 		}
 		final int dx = at.getX() - focusX, dy = at.getY() - focusY;
 		if (dx * dx + dy * dy >= reach * reach)
@@ -515,14 +632,17 @@ public final class Minimap extends MapMarks
 	}
 
 	/** A dot with its shadow, as OverlayUtil.renderMinimapLocation draws it. */
+	@Override
 	public void dot(LocalPoint at, int rgb)
 	{
 		if (!spot(at))
 		{
 			return;
 		}
-		if (dot == null)
+		final Object aa = graphics.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+		if (dot == null || aa != dotHints)
 		{
+			dotHints = aa;
 			final BufferedImage image = new BufferedImage(DOT + 2, DOT + 2, BufferedImage.TYPE_INT_ARGB);
 			final Graphics2D g = image.createGraphics();
 			g.setRenderingHints(graphics.getRenderingHints());
@@ -536,6 +656,7 @@ public final class Minimap extends MapMarks
 	}
 
 	/** As OverlayUtil.renderTextLocation draws it. */
+	@Override
 	public void text(LocalPoint at, String text, int rgb)
 	{
 		if (text == null || text.isEmpty() || !spot(at))

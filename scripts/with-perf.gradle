@@ -14,6 +14,7 @@ gradle.rootProject { project ->
 
 	project.afterEvaluate {
 		project.sourceSets.test.java.srcDir(here)
+		project.sourceSets.test.java.exclude('JfrFrames.java')
 		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws', 'gpu-markers'].each {
 			project.sourceSets.test.java.srcDir(new File(here, "../plugins/$it"))
 		}

@@ -24,7 +24,8 @@ import net.runelite.client.ui.overlay.OverlayManager;
 @PluginDescriptor(
 	name = "Fast Ground Markers",
 	description = "Draws the tiles of Ground Markers with less work. Ground Markers must be on",
-	tags = {"tiles", "performance", "fps"}
+	tags = {"tiles", "performance", "fps"},
+	conflicts = "GPU Markers"
 )
 public class FastGroundMarkersPlugin extends Plugin
 {

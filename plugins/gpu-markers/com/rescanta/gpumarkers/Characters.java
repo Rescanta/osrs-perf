@@ -151,6 +151,9 @@ final class Characters
 		{
 			return false;
 		}
+		IntBuffer toOpaque = null, toClear = null;
+		int opaqueStart = 0, clearStart = 0;
+		boolean inSorter = false;
 		try
 		{
 			final Object context = scene.getWorldViewId() == WorldView.TOPLEVEL
@@ -177,32 +180,51 @@ final class Characters
 				// Not on the client thread: there is room in the next frame
 				return true;
 			}
-			final IntBuffer toOpaque = (IntBuffer) Gpu.INTS.invokeExact((Object) Gpu.BUFFER.invokeExact(opaque));
+			toOpaque = (IntBuffer) Gpu.INTS.invokeExact((Object) Gpu.BUFFER.invokeExact(opaque));
+			opaqueStart = toOpaque.position();
 			if (!sort)
 			{
+				inSorter = true;
 				sorter.plain(model, orient, x, y, z, cameraX, cameraY, cameraZ, toOpaque);
+				inSorter = false;
 				Gpu.RANGE.invokeExact(opaque, (float[]) Gpu.PROJECTION.invokeExact(context), scene, 0);
 				return true;
 			}
-			final IntBuffer toClear = (IntBuffer) Gpu.INTS.invokeExact((Object) Gpu.BUFFER.invokeExact(clear));
-			final int start = toClear.position();
+			toClear = (IntBuffer) Gpu.INTS.invokeExact((Object) Gpu.BUFFER.invokeExact(clear));
+			clearStart = toClear.position();
 			model.calculateBoundsCylinder();
+			inSorter = true;
 			sorter.sorted(projection, model, orient, x, y, z, cameraX, cameraY, cameraZ, toOpaque, toClear, byPriority);
+			inSorter = false;
 			final int end = toClear.position();
 			Gpu.RANGE.invokeExact(opaque, (float[]) Gpu.PROJECTION.invokeExact(context), scene, byPriority ? Renderable.RENDERMODE_SORTED_NO_DEPTH : 0);
-			if (end > start)
+			if (end > clearStart)
 			{
 				final int offset = scene.getWorldViewId() == WorldView.TOPLEVEL ? OFFSET : 0;
 				final Object zone = ((Object[][]) Gpu.ZONES.invokeExact(context))[zoneX + offset][zoneZ + offset];
-				Gpu.ADD.invokeExact(zone, (int) Gpu.NAME.invokeExact(clear), start, end, Math.min((int) Gpu.MAX_LEVEL.invokeExact(context), object.getPlane()),
+				Gpu.ADD.invokeExact(zone, (int) Gpu.NAME.invokeExact(clear), clearStart, end, Math.min((int) Gpu.MAX_LEVEL.invokeExact(context), object.getPlane()),
 					x & 1023, high == null ? y : y - high.getModelHeight(), z & 1023);
 			}
 			return true;
 		}
 		catch (Throwable t)
 		{
-			// Nothing is written before the sorter is done, so the GPU plugin can still do this one
+			// Roll back any vertices written before the failure so the GPU plugin does not duplicate them
+			if (toOpaque != null)
+			{
+				toOpaque.position(opaqueStart);
+			}
+			if (toClear != null)
+			{
+				toClear.position(clearStart);
+			}
 			sorters[thread] = new FaceSorter();
+			// OSRS occasionally hands over malformed models (OOB indices/depth) that GpuPlugin also catches and ignores
+			if (inSorter && t instanceof ArrayIndexOutOfBoundsException)
+			{
+				log.debug("Malformed model skipped by FaceSorter, handing to GPU plugin", t);
+				return false;
+			}
 			final int n = wrong.incrementAndGet();
 			if (n == 1 || n == ENOUGH)
 			{

@@ -157,6 +157,30 @@ final class PackTiles extends Takeover
 	}
 
 	@Override
+	boolean drawsMap(String name)
+	{
+		return super.drawsMap(name) || name.equals("com.tilepacks.overlay.GroundMarkerMinimapOverlay");
+	}
+
+	@Override
+	boolean hasMapOverlay(ClassLoader loader)
+	{
+		if (super.hasMapOverlay(loader))
+		{
+			return true;
+		}
+		try
+		{
+			Class.forName("com.tilepacks.overlay.GroundMarkerMinimapOverlay", false, loader);
+			return true;
+		}
+		catch (ClassNotFoundException e)
+		{
+			return false;
+		}
+	}
+
+	@Override
 	void stillOnMap(MapMarks to, WorldView wv)
 	{
 		for (Object m : points().get(wv))

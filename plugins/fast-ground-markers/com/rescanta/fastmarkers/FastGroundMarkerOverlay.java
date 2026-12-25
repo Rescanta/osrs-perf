@@ -19,6 +19,7 @@ import net.runelite.api.BufferProvider;
 import net.runelite.api.Client;
 import net.runelite.api.MainBufferProvider;
 import net.runelite.api.Perspective;
+import net.runelite.api.Player;
 import net.runelite.api.Point;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
@@ -145,10 +146,10 @@ class FastGroundMarkerOverlay extends Overlay
 			log.info(direct ? "Writing tiles straight into the image" : "Cannot write into this image, drawing tiles the slow way");
 		}
 		final double width = config.borderWidth();
-		final Stroke stroke = new BasicStroke((float) width);
+		final Stroke stroke = new BasicStroke((float) Math.max(0, width));
 		final Color fill = new Color(0, 0, 0, config.fillOpacity());
-		final WorldPoint player = client.getLocalPlayer().getWorldView().isTopLevel()
-			? client.getLocalPlayer().getWorldLocation() : null;
+		final Player me = client.getLocalPlayer();
+		final WorldPoint player = me != null && me.getWorldView().isTopLevel() ? me.getWorldLocation() : null;
 		Color markerColor = null;
 
 		for (Map.Entry<WorldView, ?> entry : points.entries())
@@ -180,7 +181,7 @@ class FastGroundMarkerOverlay extends Overlay
 			{
 				if (direct)
 				{
-					if (color.getAlpha() > INVISIBLE
+					if (width > 0 && color.getAlpha() > INVISIBLE
 						&& !painter.outline(poly.xpoints, poly.ypoints, poly.npoints, width, color.getRGB()))
 					{
 						final Stroke before = graphics.getStroke();
@@ -193,7 +194,7 @@ class FastGroundMarkerOverlay extends Overlay
 				}
 				else
 				{
-					OverlayUtil.renderPolygon(graphics, poly, color, fill, stroke);
+					OverlayUtil.renderPolygon(graphics, poly, width > 0 ? color : new Color(0, 0, 0, 0), fill, stroke);
 				}
 			}
 

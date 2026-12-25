@@ -109,6 +109,7 @@ final class LineTiles extends Takeover
 		{
 			return;
 		}
+		final Set<List<Object>> seen = new HashSet<>();
 		for (Object g : (List<?>) get(markers, from))
 		{
 			if (!(boolean) get(visible, g))
@@ -120,9 +121,10 @@ final class LineTiles extends Takeover
 				final WorldPoint p = (WorldPoint) get(location, l);
 				final LocalPoint at = p.getPlane() == wv.getPlane() ? LocalPoint.fromWorld(wv, p) : null;
 				final Color c = (Color) get(colour, l);
-				if (at != null && c != null)
+				final Object side = get(edge, l);
+				if (at != null && c != null && seen.add(List.of(p, side, c)))
 				{
-					to.tile(at.getSceneX(), at.getSceneY(), side(get(edge, l).toString()), c.getRGB());
+					to.tile(at.getSceneX(), at.getSceneY(), side(side.toString()), c.getRGB());
 				}
 			}
 		}

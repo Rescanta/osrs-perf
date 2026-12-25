@@ -199,6 +199,17 @@ public interface GpuMarkersConfig extends Config
 		return true;
 	}
 
+	@ConfigItem(
+		keyName = "wholeMinimap",
+		name = "Sharp minimap",
+		description = "The graphics card draws the whole minimap, in the resolution of the screen, also the one that Compact Orbs can put up. Not in fixed mode",
+		position = 16
+	)
+	default boolean wholeMinimap()
+	{
+		return true;
+	}
+
 	@Range(min = 25, max = 400)
 	@Units(Units.PERCENT)
 	@ConfigItem(

@@ -141,8 +141,10 @@ public final class MapBench
 		}
 
 		look(look, new File(out, "map.png"));
-		same("dots", town, false);
-		same("dots and names", town, true);
+		int failures = 0;
+		failures += same("dots", town, false);
+		failures += same("dots and names", town, true);
+		failures += checkGeometry(look);
 		time("68 tiles, 6 lines, a square of 21 tiles", doom, false);
 		final Marks tilesOnly = new Marks(), one = new Marks(), none = new Marks();
 		tilesOnly.tiles.addAll(doom.tiles);
@@ -153,6 +155,10 @@ public final class MapBench
 		time("100 NPCs with a dot", town, false);
 		time("100 NPCs with a dot and a name", town, true);
 		time("10,816 tiles, the whole map", many, false);
+		if (failures > 0)
+		{
+			System.exit(1);
+		}
 	}
 
 	/** The game's own part: the map turned around the middle, the nearest pixel for each. */
@@ -210,10 +216,27 @@ public final class MapBench
 			for (int[] t : m.sides)
 			{
 				final int x = t[0], y = t[1];
-				final Point a = t[2] == Mark.WEST ? spot(x * 128, y * 128) : spot(x * 128, (t[2] == Mark.NORTH ? y + 1 : y) * 128);
-				final Point b = t[2] == Mark.WEST ? spot(x * 128, y * 128 + 128) : spot(x * 128 + 128, (t[2] == Mark.NORTH ? y + 1 : y) * 128);
-				graphics.setColor(new Color(t[3], true));
-				graphics.drawLine(a.x, a.y, b.x, b.y);
+				final Point a, b;
+				if (t[2] == Mark.WEST)
+				{
+					a = spot(x * 128, y * 128);
+					b = spot(x * 128, y * 128 + 128);
+				}
+				else if (t[2] == Mark.EAST)
+				{
+					a = spot(x * 128 + 128, y * 128);
+					b = spot(x * 128 + 128, y * 128 + 128);
+				}
+				else
+				{
+					a = spot(x * 128, (t[2] == Mark.NORTH ? y + 1 : y) * 128);
+					b = spot(x * 128 + 128, (t[2] == Mark.NORTH ? y + 1 : y) * 128);
+				}
+				if (a != null && b != null)
+				{
+					graphics.setColor(new Color(t[3], true));
+					graphics.drawLine(a.x, a.y, b.x, b.y);
+				}
 			}
 			graphics.setClip(null);
 			graphics.setRenderingHints(hints);
@@ -320,16 +343,20 @@ public final class MapBench
 					ours(m, still, false);
 				}
 				final BufferedImage part = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_RGB);
-				part.createGraphics().drawImage(image, -LEFT, -TOP, null);
+				final Graphics2D pg = part.createGraphics();
+				pg.drawImage(image, -LEFT, -TOP, null);
+				pg.dispose();
 				final BufferedImage stretched = new AffineTransformOp(AffineTransform.getScaleInstance(1.5, 1.5), AffineTransformOp.TYPE_BICUBIC).filter(part, null);
-				all.createGraphics().drawImage(stretched, side * step, v * step, step, step, null);
+				final Graphics2D ag = all.createGraphics();
+				ag.drawImage(stretched, side * step, v * step, step, step, null);
+				ag.dispose();
 			}
 		}
 		ImageIO.write(all, "png", out);
 	}
 
 	/** Dots and names are to be the same as RuneLite's. */
-	private void same(String what, Marks m, boolean names)
+	private int same(String what, Marks m, boolean names)
 	{
 		yaw = 1234;
 		zoom = 3;
@@ -351,6 +378,51 @@ public final class MapBench
 			}
 		}
 		System.out.println(what + " against RuneLite's: " + different + " colour values off by more than 1, the most by " + most);
+		return different;
+	}
+
+	/** Verifies tiles, cut squares, semi-transparent colors, and mask clipping write inside the map and never leak outside. */
+	private int checkGeometry(Marks m)
+	{
+		int bad = 0;
+		final MapMarks semi = new MapMarks();
+		semi.on(null);
+		semi.tile(52, 52, Mark.ALL, 0x80FF0000);
+		semi.done();
+		for (int y : new int[]{0, 900, 16220})
+		{
+			yaw = y;
+			zoom = 3;
+			Arrays.fill(pixels, 0xFF102030);
+			ours(m, still(m), false);
+			minimap.draw(semi);
+			int changedIn = 0, changedOut = 0;
+			for (int py = 0; py < HEIGHT; py++)
+			{
+				for (int px = 0; px < WIDTH; px++)
+				{
+					if (pixels[py * WIDTH + px] != 0xFF102030)
+					{
+						final int mx = px - LEFT, my = py - TOP;
+						final boolean inside = mx >= 0 && my >= 0 && mx < SIZE && my < SIZE && mask.getRGB(mx, my) == 0;
+						if (inside)
+						{
+							changedIn++;
+						}
+						else
+						{
+							changedOut++;
+						}
+					}
+				}
+			}
+			if (changedIn == 0 || changedOut > 0)
+			{
+				System.out.printf("geometry yaw=%d FAILED: in=%d out=%d%n", y, changedIn, changedOut);
+				bad++;
+			}
+		}
+		return bad;
 	}
 
 	/** At 200 FPS: the game moves things on every fourth frame. */

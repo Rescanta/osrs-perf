@@ -9,7 +9,7 @@
     --all                  leave nothing out
     --no-profile           skip the Flight Recorder part
 """
-import argparse, bisect, csv, glob, os, struct, subprocess, tempfile
+import argparse, bisect, csv, glob, os, shutil, struct, subprocess, tempfile
 from datetime import datetime
 
 ROOT = os.path.expanduser('~/.local/share/osrs-perf')
@@ -23,7 +23,7 @@ a.add_argument('--slow-ms', type=float, default=25)
 a.add_argument('--all', action='store_true')
 a.add_argument('--no-profile', action='store_true')
 o = a.parse_args()
-d = o.dir or max(glob.glob(ROOT + '/*/'), default=None)
+d = o.dir or max((os.path.dirname(p) for p in glob.glob(ROOT + '/*/frames.bin')), default=None)
 if not d:
     raise SystemExit('No recordings in ' + ROOT)
 
@@ -107,11 +107,16 @@ def show(name, rows):
     w = sorted(r[1] for r in rows)
     c = sorted(r[2] for r in rows)
     n, secs = len(w), sum(w) / 1000
+    if secs <= 0:
+        print(f'{name:<22} -')
+        return
     worst = w[-max(1, n // 100):]
+    worst_sum = sum(worst)
+    low1 = 1000 * len(worst) / worst_sum if worst_sum > 0 else 0.0
     slow = [r for r in rows if r[1] >= o.slow_ms]
     # Most of a slow frame spent computing on the client thread, or waiting for something
     bound = sum(1 for r in slow if r[2] >= 0.7 * r[1])
-    print(f'{name:<22} {secs / 60:6.1f} {n / secs:7.1f} {1000 * len(worst) / sum(worst):7.1f} '
+    print(f'{name:<22} {secs / 60:6.1f} {n / secs:7.1f} {low1:7.1f} '
           f'{w[n // 2]:7.1f} {w[int(n * .99)]:7.1f} {w[-1]:7.0f} {c[n // 2]:7.1f} {c[int(n * .99)]:7.1f} '
           f'{60 * len(slow) / secs:8.1f} {100 * bound / max(1, len(slow)):7.0f}%')
 
@@ -152,7 +157,11 @@ jfr = [p for p in [d + '/client.jfr'] if os.path.exists(p) and os.path.getsize(p
 # After a crash the finished chunks are still in the repository
 jfr = jfr or sorted(p for p in glob.glob(d + '/jfr/**/*.jfr', recursive=True) if os.path.getsize(p))
 if clean and jfr and not o.no_profile:
-    java = os.path.expanduser('~/.jdks/temurin-11/bin/java')
+    temurin = os.path.expanduser('~/.jdks/temurin-11/bin/java')
+    java_home = os.path.join(os.environ['JAVA_HOME'], 'bin', 'java') if os.environ.get('JAVA_HOME') else None
+    java = temurin if os.path.isfile(temurin) else (java_home if java_home and os.path.isfile(java_home) else shutil.which('java'))
+    if not java:
+        raise SystemExit('No java executable found for JFR analysis')
     with tempfile.TemporaryDirectory() as tmp:
         with open(tmp + '/w.csv', 'w') as f:
             for us, wall, _, _ in clean:

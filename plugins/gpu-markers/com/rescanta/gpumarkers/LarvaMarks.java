@@ -248,7 +248,7 @@ final class LarvaMarks extends Takeover
 	}
 
 	@Override
-	void onMap(Minimap to)
+	void onMap(MapPainter to)
 	{
 		if (!onMap)
 		{

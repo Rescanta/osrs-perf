@@ -35,19 +35,20 @@ public final class Replay
 	{
 		Bench.context();
 		final Path dir = Paths.get(args[1]);
+		final boolean ok;
 		switch (args[0])
 		{
 			case "check":
-				check(dir, args.length > 2 ? Paths.get(args[2]) : null);
+				ok = check(dir, args.length > 2 ? Paths.get(args[2]) : null);
 				break;
 			case "fake":
-				check(fake(dir), dir);
+				ok = check(fake(dir), dir);
 				break;
 			default:
 				throw new IllegalArgumentException(args[0]);
 		}
 		// Mockito and the writer leave threads behind
-		System.exit(0);
+		System.exit(ok ? 0 : 1);
 	}
 
 	static List<Path> children(Path dir, String prefix) throws Exception
@@ -58,7 +59,7 @@ public final class Replay
 		}
 	}
 
-	private static void check(Path recording, Path out) throws Exception
+	private static boolean check(Path recording, Path out) throws Exception
 	{
 		final Bench bench = new Bench();
 		final List<Bench.Camera> cameras = Bench.cameras(recording);
@@ -99,8 +100,10 @@ public final class Replay
 			System.out.println(line);
 			bad += ok[0] ? 0 : 1;
 		}
+		final int err = glGetError();
 		System.out.println(bad == 0 ? "all pictures match" : bad + " do not match");
-		System.out.println("gl error " + glGetError());
+		System.out.println("gl error " + err);
+		return bad == 0 && err == 0;
 	}
 
 	private static Path fake(Path dir) throws Exception

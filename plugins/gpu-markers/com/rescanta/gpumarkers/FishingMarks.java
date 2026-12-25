@@ -142,7 +142,7 @@ final class FishingMarks extends Takeover
 			before = spot;
 			place = at;
 			final int color = color(npc, spot);
-			if (showSpotTiles)
+			if (showSpotTiles && npc.getComposition() != null)
 			{
 				tile(to, npc, npc.getComposition().getSize(), false, true, color, TILE_FILL, TILE_WIDTH * scale, Layer.Style.WHOLE);
 			}
@@ -160,7 +160,7 @@ final class FishingMarks extends Takeover
 	}
 
 	@Override
-	void onMap(Minimap to)
+	void onMap(MapPainter to)
 	{
 		if (spots.isEmpty() || (boolean) get(hiddenOnMap, map))
 		{

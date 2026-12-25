@@ -9,7 +9,9 @@ spec="${SPEC:-$HOME/.cache/osrs-perf/build/spec}"
 egl="${EGL_JAR:-$HOME/.cache/osrs-perf/proto/lib/lwjgl-egl-3.3.2.jar}"
 java="$(grep ^JAVA "$spec" | cut -f2)"
 cp="$(grep ^CP "$spec" | cut -f2)"
-out="$HOME/.cache/osrs-perf/replay-classes"
-rm -rf "$out"; mkdir -p "$out" "$HOME/.cache/osrs-perf/replay-home"
-"$(dirname "$java")/javac" -nowarn -proc:none -cp "$egl:$cp" -d "$out" $(find "$here" -name '*.java')
-exec "$java" -Duser.home="$HOME/.cache/osrs-perf/replay-home" ${JVM_ARGS:-} -Xmx3G -XX:+EnableDynamicAgentLoading -XX:+IgnoreUnrecognizedVMOptions -cp "$out:$egl:$cp" "${MAIN:-com.rescanta.perf.Replay}" "$@"
+out="$(mktemp -d "${TMPDIR:-/tmp}/osrs-perf-replay.XXXXXX")"
+trap 'rm -rf "$out"' EXIT
+mkdir -p "$HOME/.cache/osrs-perf/replay-home"
+mapfile -d '' srcs < <(find "$here" -name '*.java' -print0)
+"$(dirname "$java")/javac" -nowarn -proc:none -cp "$egl:$cp" -d "$out" "${srcs[@]}"
+"$java" -Duser.home="$HOME/.cache/osrs-perf/replay-home" ${JVM_ARGS:-} -Xmx3G -XX:+EnableDynamicAgentLoading -XX:+IgnoreUnrecognizedVMOptions -cp "$out:$egl:$cp" "${MAIN:-com.rescanta.perf.Replay}" "$@"
