@@ -615,7 +615,8 @@ final class DetachedMap
 			vanillaContainer.setHidden(true);
 			hidVanilla = vanillaContainer;
 		}
-		if (hidVanilla != null && modern && showLogout)
+		// Ours is there instead, also when another plugin hid the map: Compact Orbs leaves the game's button where it was
+		if (modern && showLogout)
 		{
 			final Widget stone = client.getWidget(InterfaceID.ToplevelPreEoc.STONE10);
 			if (stone != null && !stone.isHidden())

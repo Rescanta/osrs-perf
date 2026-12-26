@@ -9,6 +9,7 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import net.runelite.api.Client;
 import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.Model;
@@ -26,6 +28,9 @@ import net.runelite.api.Projection;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.ui.overlay.Overlay;
 
 /**
@@ -48,6 +53,7 @@ public final class UnitTests
 		run("Minimap direct line, short slope, and boat-despawn cache", UnitTests::testMinimap);
 		run("Takeover.Mute key-set updates", UnitTests::testTakeoverMute);
 		run("TilePainter zero/solid widths and fill", UnitTests::testTilePainter);
+		run("DetachedMap hides the game's logout button", UnitTests::testDetachedLogout);
 		System.out.printf("UnitTests: %d passed, %d failed%n", passed, failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}
@@ -577,5 +583,76 @@ public final class UnitTests
 		Arrays.fill(px, 0xFF000000);
 		tp.fill(xs, ys, 4, 0x8000FF00);
 		expect((px[16 * w + 16] >> 8 & 255) > 100, "interior pixel should receive green fill");
+	}
+
+	// ---- 7. DetachedMap
+
+	/** A widget of which only being hidden counts. */
+	private static Widget hideable(boolean hidden)
+	{
+		final boolean[] is = {hidden};
+		return (Widget) Proxy.newProxyInstance(UnitTests.class.getClassLoader(), new Class<?>[]{Widget.class}, (self, method, args) ->
+		{
+			switch (method.getName())
+			{
+				case "isHidden":
+				case "isSelfHidden":
+					return is[0];
+				case "setHidden":
+					is[0] = (boolean) args[0];
+					return self;
+				case "equals":
+					return self == args[0];
+				case "hashCode":
+					return System.identityHashCode(self);
+				default:
+					throw new UnsupportedOperationException(method.getName());
+			}
+		});
+	}
+
+	/** With our own button on the detached minimap there is no second one, whoever hid the game's map, and nothing stays hidden after us. */
+	private static void testDetachedLogout() throws Exception
+	{
+		final Class<?> type = Class.forName("com.rescanta.gpumarkers.DetachedMap");
+		final Constructor<?> ctor = type.getDeclaredConstructors()[0];
+		ctor.setAccessible(true);
+		final Method hide = type.getDeclaredMethod("maybeHideVanilla", boolean.class), restore = type.getDeclaredMethod("restoreVanilla");
+		hide.setAccessible(true);
+		restore.setAccessible(true);
+		final Predicate<Widget> spared = w -> false;
+		for (int i = 0; i < 8; i++)
+		{
+			final boolean modern = (i & 1) == 0, mapGone = (i & 2) != 0, buttonGone = (i & 4) != 0;
+			final String name = (modern ? "modern" : "classic") + (mapGone ? ", map hidden by another plugin" : "") + (buttonGone ? ", button too" : "") + ": ";
+			final Widget map = hideable(mapGone), container = hideable(false), stone = hideable(buttonGone), icon = hideable(buttonGone);
+			final Map<Integer, Widget> widgets = new HashMap<>();
+			widgets.put(modern ? InterfaceID.ToplevelPreEoc.MINIMAP : InterfaceID.ToplevelOsrsStretch.MINIMAP, map);
+			widgets.put(modern ? InterfaceID.ToplevelPreEoc.MAP_MINIMAP : InterfaceID.ToplevelOsrsStretch.MAP_MINIMAP, container);
+			widgets.put(InterfaceID.ToplevelPreEoc.STONE10, stone);
+			widgets.put(InterfaceID.ToplevelPreEoc.ICON10, icon);
+			final Client client = (Client) Proxy.newProxyInstance(UnitTests.class.getClassLoader(), new Class<?>[]{Client.class}, (self, method, args) ->
+			{
+				switch (method.getName())
+				{
+					case "getWidget":
+						return widgets.get((Integer) args[0]);
+					case "getVarbitValue":
+						return (int) args[0] == VarbitID.RESIZABLE_STONE_ARRANGEMENT && modern ? 1 : 0;
+					default:
+						throw new UnsupportedOperationException(method.getName());
+				}
+			});
+			final Object detached = ctor.newInstance(client, null, null, null, spared);
+			hide.invoke(detached, true);
+			hide.invoke(detached, true);
+			expect(container.isHidden() == !mapGone, name + "the game's map");
+			expect(icon.isHidden() == (modern || buttonGone) && stone.isHidden() == (modern || buttonGone), name + "the game's button beside ours");
+			hide.invoke(detached, false);
+			expect(icon.isHidden() == buttonGone && stone.isHidden() == buttonGone, name + "the button after ours is switched off");
+			hide.invoke(detached, true);
+			restore.invoke(detached);
+			expect(!container.isHidden() && icon.isHidden() == buttonGone && stone.isHidden() == buttonGone, name + "all back when we stop");
+		}
 	}
 }
