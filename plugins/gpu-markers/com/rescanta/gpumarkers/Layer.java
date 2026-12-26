@@ -158,11 +158,22 @@ public final class Layer
 	/** A square around a point that need not be on the tile grid, such as under an NPC on its way. */
 	public void area(int plane, float x, float y, int tiles, int line, int fill, float width, Style style)
 	{
-		area(plane, x, y, tiles, tiles, line, fill, width, style);
+		area(plane, x, y, tiles, tiles, line, fill, width, style, 0);
+	}
+
+	/** A square around a point, with optional corner fraction (1 / cornerParts of a tile when style is CORNERS). */
+	public void area(int plane, float x, float y, int tiles, int line, int fill, float width, Style style, int cornerParts)
+	{
+		area(plane, x, y, tiles, tiles, line, fill, width, style, cornerParts);
 	}
 
 	/** A rectangle so many tiles east-west and south-north, following the ground. */
 	public void area(int plane, float x, float y, int tilesX, int tilesY, int line, int fill, float width, Style style)
+	{
+		area(plane, x, y, tilesX, tilesY, line, fill, width, style, 0);
+	}
+
+	public void area(int plane, float x, float y, int tilesX, int tilesY, int line, int fill, float width, Style style, int cornerParts)
 	{
 		final int sceneX = (int) Math.floor(x / TILE), sceneY = (int) Math.floor(y / TILE);
 		final float halfX = tilesX * TILE / 2, halfY = tilesY * TILE / 2;
@@ -266,7 +277,7 @@ public final class Layer
 		}
 		else
 		{
-			dashes(level, x - halfX, y - halfY, tilesX, tilesY, line, width, style == Style.CORNERS);
+			dashes(level, x - halfX, y - halfY, tilesX, tilesY, line, width, style == Style.CORNERS, cornerParts);
 		}
 	}
 
@@ -355,11 +366,33 @@ public final class Layer
 	}
 
 	/** On the ground, so that they stay where they are. Dashes and gaps have the same length, a seventh of a tile. */
-	private void dashes(int level, float x, float y, int tilesX, int tilesY, int line, float width, boolean cornersOnly)
+	private void dashes(int level, float x, float y, int tilesX, int tilesY, int line, float width, boolean cornersOnly, int cornerParts)
 	{
 		final float half = width / 2, sizeX = tilesX * TILE, sizeY = tilesY * TILE;
-		final float stepX = sizeX / (6 * tilesX + 1), stepY = sizeY / (6 * tilesY + 1);
 		room(2);
+		if (cornersOnly && cornerParts >= 2)
+		{
+			final float armX = Math.min(sizeX * 0.5f, TILE / (float) cornerParts);
+			final float armY = Math.min(sizeY * 0.5f, TILE / (float) cornerParts);
+			for (int s = 0; s < 4; s++)
+			{
+				final boolean alongX = s % 2 == 0;
+				final float len = alongX ? sizeX : sizeY, arm = alongX ? armX : armY;
+				final float otherLen = alongX ? sizeY : sizeX, otherArm = alongX ? armY : armX;
+				final float[] a = ends[0], b = ends[1];
+				edge(a, level, x, y, sizeX, sizeY, s, 0);
+				edge(b, level, x, y, sizeX, sizeY, s, arm);
+				edge(around[0], level, x, y, sizeX, sizeY, (s + 3) % 4, otherLen - otherArm);
+				segment(a, b, around[0], b, half, half, Pieces.END, line);
+
+				edge(a, level, x, y, sizeX, sizeY, s, len - arm);
+				edge(b, level, x, y, sizeX, sizeY, s, len);
+				edge(around[1], level, x, y, sizeX, sizeY, (s + 1) % 4, otherArm);
+				segment(a, b, a, around[1], half, Pieces.END, half, line);
+			}
+			return;
+		}
+		final float stepX = sizeX / (6 * tilesX + 1), stepY = sizeY / (6 * tilesY + 1);
 		for (int s = 0; s < 4; s++)
 		{
 			final boolean alongX = s % 2 == 0;

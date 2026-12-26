@@ -22,6 +22,7 @@ import net.runelite.api.events.ItemSpawned;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WorldViewLoaded;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.RuneLiteConfig;
@@ -128,7 +129,9 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 	private boolean mapChanged = true;
 	private int mapX, mapY;
 	private GpuMap gpuMap;
+	private DetachedMap detachedMap;
 	private boolean mapBroken;
+	private boolean sharpAdded, detachedAdded;
 
 	private void readConfig()
 	{
@@ -154,7 +157,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 				new Held(new GroundTiles(configManager.getConfig(GroundMarkerConfig.class))),
 				new Held(new LineTiles()),
 				new Held(new RadiusTiles(client, configManager)),
-				new Held(new IndicatorTiles(client, configManager.getConfig(TileIndicatorsConfig.class))),
+				new Held(new IndicatorTiles(client, configManager.getConfig(TileIndicatorsConfig.class), config)),
 				new Held(new NpcMarks(client, npcUtil)),
 				new Held(new LarvaMarks(client)),
 				new Held(new ObjectMarks(client, configManager.getConfig(ObjectIndicatorsConfig.class))),
@@ -169,7 +172,9 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		final GpuPluginConfig gpuConfig = configManager.getConfig(GpuPluginConfig.class);
 		scene = new MarkScene(client, gpuConfig, () -> runeLiteConfig.dynamicOverlayFont().getFont(), this);
 		gpuMap = new GpuMap(client, hook, spriteManager, gpuConfig, executor, this);
-		mapBroken = false;
+		detachedMap = new DetachedMap(client, spriteManager, config, gpuMap::paintedDetached, gpuMap::isSpared);
+		gpuMap.setDetached(detachedMap);
+		mapBroken = sharpAdded = detachedAdded = false;
 		clientThread.invoke(() ->
 		{
 			readConfig();
@@ -187,10 +192,15 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		running = false;
 		final MarkScene oldScene = scene;
 		final GpuMap oldMap = gpuMap;
+		final DetachedMap oldDetached = detachedMap;
 		// At once: a plugin starting right after this one may want the overlays
 		look();
 		clientThread.invoke(() ->
 		{
+			if (oldDetached != null)
+			{
+				oldDetached.destroy();
+			}
 			if (hook.active())
 			{
 				if (oldScene != null)
@@ -398,6 +408,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 					readConfig();
 					hook.setFastCharacters(config.fastCharacters());
 					look();
+					settings(null);
 					break;
 				default:
 					settings(event.getGroup());
@@ -436,14 +447,48 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		}
 		if (gpuMap != null)
 		{
-			overlayManager.remove(gpuMap.hole);
-			overlayManager.remove(gpuMap.below);
 			final boolean sharp = on && config.wholeMinimap() && !mapBroken;
 			gpuMap.setEnabled(sharp);
-			if (sharp)
+			if (sharp != sharpAdded)
 			{
-				overlayManager.add(gpuMap.hole);
-				overlayManager.add(gpuMap.below);
+				sharpAdded = sharp;
+				if (sharp)
+				{
+					overlayManager.add(gpuMap.hole);
+					overlayManager.add(gpuMap.below);
+				}
+				else
+				{
+					overlayManager.remove(gpuMap.hole);
+					overlayManager.remove(gpuMap.below);
+				}
+			}
+		}
+		if (detachedMap != null)
+		{
+			final boolean detach = running && config.detachedMinimap();
+			detachedMap.setEnabled(detach);
+			if (detach != detachedAdded)
+			{
+				detachedAdded = detach;
+				if (detach)
+				{
+					overlayManager.add(detachedMap.anchor);
+					overlayManager.add(detachedMap.afterLayer);
+				}
+				else
+				{
+					overlayManager.remove(detachedMap.anchor);
+					overlayManager.remove(detachedMap.afterLayer);
+					if (client.isClientThread())
+					{
+						detachedMap.destroy();
+					}
+					else
+					{
+						clientThread.invokeLater(detachedMap::destroy);
+					}
+				}
 			}
 		}
 		for (Held h : held)
@@ -631,7 +676,8 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 	private synchronized void drawMap(Graphics2D graphics)
 	{
 		// The new minimap has them already
-		if (!drawing || client.getTopLevelWorldView() == null || gpuMap.open() || !minimap.begin(client, spriteManager, graphics))
+		final Widget ownMap = detachedMap == null ? null : detachedMap.minimapWidget();
+		if (!drawing || client.getTopLevelWorldView() == null || gpuMap.open() || !minimap.begin(client, spriteManager, graphics, ownMap))
 		{
 			return;
 		}

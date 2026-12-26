@@ -34,7 +34,7 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
   whose marks are drawn, `Layer` and `Outlines` take what is to be drawn. `Characters` and `FaceSorter` hand players, NPCs and animated objects to the GPU plugin in half its own time;
   their result has to stay the same as `ModelUploader`'s, bit by bit. `HdScene` is the
   way into 117 HD, by reflection: it draws marks on water separately, after 117 HD's own water. `GpuMap` draws the whole minimap into the picture of the scene and
-  cuts a hole for it into the interface (the map of the plugin Compact Orbs: `Minimap.apart`, `GpuMap.paintedApart`): `MapSheet` reads the map by the game's rules, `MapEdges` takes the stairs out of paths, `MapArt` enlarges icons, `MapRenderer` and `map*.vert/frag` draw. `Minimap` paints only the marks, with the CPU, where the game's own map stays (fixed mode, unknown boats)
+  cuts a hole for it into the interface (in resizable mode, fixed mode with RuneLite's GPU plugin, `DetachedMap`'s own movable minimap in `VIEWPORT_TRACKER_FRONT`, and Compact Orbs' map: `Minimap.apart`, `GpuMap.paintedApart`): `MapSheet` reads the map by the game's rules, `MapEdges` takes the stairs out of paths, `MapArt` enlarges icons, `MapRenderer` and `map*.vert/frag` draw. `Minimap` paints only the marks, with the CPU, where the game's own map stays (fixed mode with 117 HD, unknown boats)
 - `plugins/fast-ground-markers/` - takes over the drawing of RuneLite's Ground Markers
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
 - `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips

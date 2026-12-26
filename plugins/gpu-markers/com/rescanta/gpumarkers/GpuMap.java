@@ -31,6 +31,7 @@ import net.runelite.client.plugins.gpu.GpuPluginConfig;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
 import net.runelite.client.ui.overlay.OverlayPosition;
+import static net.runelite.api.gameval.InterfaceID.Toplevel;
 import static net.runelite.api.gameval.InterfaceID.ToplevelOsrsStretch;
 import static net.runelite.api.gameval.InterfaceID.ToplevelPreEoc;
 
@@ -90,6 +91,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			setPosition(OverlayPosition.DYNAMIC);
 			setLayer(OverlayLayer.MANUAL);
+			drawAfterLayer(Toplevel.COMPASSCLICK);
 			drawAfterLayer(ToplevelOsrsStretch.COMPASSCLICK);
 			drawAfterLayer(ToplevelPreEoc.COMPASSCLICK);
 		}
@@ -97,9 +99,11 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		@Override
 		public Dimension render(Graphics2D graphics)
 		{
-			if (!apart)
+			if (!apart && !own)
 			{
-				painted(graphics, showAgain());
+				final Widget map = mapWidget();
+				final Widget was = showAgain();
+				painted(graphics, was != null && was == map);
 			}
 			return null;
 		}
@@ -132,6 +136,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	 * whether there should be a map at all.
 	 */
 	private Widget hidden;
+	private boolean hiddenOwn;
 	private boolean checkAgain = true;
 	/** What was there when it last did. */
 	private Scene painted;
@@ -139,6 +144,9 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private boolean seen, placed, inScene, open;
 	/** It is the map of Compact Orbs. */
 	private boolean apart;
+	/** It is our own detached minimap in VIEWPORT_TRACKER_FRONT. */
+	private boolean own;
+	private DetachedMap detached;
 	/** Of that one: what was painted over the map in the last frame, if there was time to look before the game paints it again. */
 	private boolean[] over = {};
 	private boolean look, looked;
@@ -154,7 +162,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 
 	/** The map in the interface. */
 	private int left, top, wide, high;
-	private boolean shaped;
+	private boolean shaped, resized;
 	/** Start and end of what can be seen of each row. */
 	private int[] rows = {};
 	private float focusX, focusY, zoom;
@@ -188,11 +196,51 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		enabled = on;
 	}
 
+	void setDetached(DetachedMap detached)
+	{
+		this.detached = detached;
+	}
+
+	/** Called from DetachedMap's drawAfterLayer(VIEWPORT_TRACKER_FRONT) right after our 1338 minimap widget draws. */
+	void paintedDetached(Graphics2D graphics)
+	{
+		if (!enabled || broken || off)
+		{
+			showAgain();
+			return;
+		}
+		if (detached != null && detached.isActive())
+		{
+			final Widget map = detached.minimapWidget();
+			final boolean wasOwn = own;
+			own = true;
+			apart = false;
+			if (!wasOwn)
+			{
+				inScene = false;
+			}
+			final Widget was = showAgain();
+			painted(graphics, was != null && was == map);
+		}
+	}
+
+	/** Whether GpuMap temporarily hid this widget for the current frame. */
+	boolean isSpared(Widget w)
+	{
+		return w != null && hidden == w;
+	}
+
+	private Widget mapWidget()
+	{
+		final Widget w = detached == null ? null : detached.minimapWidget();
+		return w != null ? w : Minimap.widget(client);
+	}
+
 	/** Restores the game's minimap widget if hidden and resets frame state. */
 	void stop()
 	{
 		showAgain();
-		placed = seen = open = inScene = judged = dark = looked = look = false;
+		placed = seen = open = inScene = judged = dark = looked = look = own = false;
 	}
 
 	/** Settings of the GPU plugin. */
@@ -213,16 +261,18 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		checkAgain = true;
 	}
 
-	/** The game's own map. Whether it was hidden. */
-	private boolean showAgain()
+	/** The game's own map. Returns the widget that was hidden, or null. */
+	private Widget showAgain()
 	{
 		final Widget map = hidden;
+		final boolean wasOwn = hiddenOwn;
 		hidden = null;
-		if (map != null)
+		hiddenOwn = false;
+		if (map != null && (!wasOwn || (detached != null && detached.minimapWidget() == map)))
 		{
 			map.setHidden(false);
 		}
-		return map != null;
+		return map;
 	}
 
 	/** Whether the marks of this frame are on it, and must not be painted by somebody else. */
@@ -243,7 +293,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		showAgain();
 		renderer = null;
 		settings = true;
-		placed = seen = open = inScene = judged = dark = looked = look = false;
+		placed = seen = open = inScene = judged = dark = looked = look = own = false;
 		forget();
 	}
 
@@ -265,6 +315,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private void forget()
 	{
 		checkAgain = true;
+		looked = look = false;
+		over = new boolean[0];
 		scene = painted = null;
 		sheet.forget();
 		itemsChanged = true;
@@ -291,7 +343,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 				settings = true;
 				forget();
 			}
-			placed = seen = open = inScene = judged = dark = looked = look = false;
+			placed = seen = open = inScene = judged = dark = looked = look = own = false;
 			return;
 		}
 		if (settings)
@@ -302,10 +354,13 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			renderer = hook.hd() ? new MapRenderer(0, 0) : new MapRenderer(gpuConfig.colorBlindMode().ordinal(), gpuConfig.colorBlindIntensity());
 			forget();
 		}
-		final Widget map = Minimap.widget(client);
+		final Widget map = mapWidget();
+		final boolean nowOwn = detached != null && detached.isActive();
+		final boolean nowApart = !nowOwn && Minimap.isApart(map);
 		// Its turn did not come in the last frame, or it is another one now
-		placed &= seen && apart == Minimap.isApart(map);
-		apart = Minimap.isApart(map);
+		placed &= seen && apart == nowApart && own == nowOwn;
+		own = nowOwn;
+		apart = nowApart;
 		seen = open = inScene = judged = dark = false;
 		final boolean same = placed && painted == client.getTopLevelWorldView().getScene();
 		looked &= same && apart;
@@ -314,6 +369,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			look = looked = false;
 			hidden = map;
+			hiddenOwn = false;
 			hidden.setHidden(true);
 			return;
 		}
@@ -323,6 +379,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		if (same && (!checkAgain || look) && map != null)
 		{
 			hidden = map;
+			hiddenOwn = nowOwn;
 			hidden.setHidden(true);
 		}
 		checkAgain = look;
@@ -388,7 +445,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	void free()
 	{
 		showAgain();
-		placed = seen = open = inScene = judged = dark = looked = look = false;
+		placed = seen = open = inScene = judged = dark = looked = look = own = false;
 		if (renderer != null)
 		{
 			renderer.free();
@@ -434,8 +491,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	{
 		seen = true;
 		font = graphics.getFont();
-		final Widget map = hidden;
-		final boolean spared = showAgain();
+		final Widget map = showAgain();
+		final boolean spared = map != null;
 		final BufferProvider picture = client.getBufferProvider();
 		try
 		{
@@ -446,6 +503,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			{
 				clear(picture, false);
 				hidden = map;
+				hiddenOwn = false;
 				map.setHidden(true);
 			}
 		}
@@ -462,9 +520,16 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			if (look)
 			{
-				look(picture);
+				looked = look(picture);
+				if (!looked)
+				{
+					checkAgain = true;
+				}
 			}
-			looked = look;
+			else
+			{
+				looked = false;
+			}
 			judged = true;
 			return;
 		}
@@ -482,27 +547,50 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		if (!judged)
 		{
 			judged = true;
-			dark = placed && black(picture, over.length == wide * high);
+			dark = placed && black(picture, looked && over.length == wide * high);
+			if (dark)
+			{
+				looked = false;
+				over = new boolean[0];
+			}
 			placed &= !dark;
 			open &= !dark;
 		}
 	}
 
-	private void look(BufferProvider picture)
+	private boolean look(BufferProvider picture)
 	{
+		if (!inside(picture))
+		{
+			over = new boolean[0];
+			return false;
+		}
 		if (over.length != wide * high)
 		{
 			over = new boolean[wide * high];
 		}
 		final int[] pixels = picture.getPixels();
+		int uncoveredLower = 0;
 		for (int y = 0; y < high; y++)
 		{
 			final int row = (top + y) * picture.getWidth() + left;
 			for (int x = rows[y * 2]; x < rows[y * 2 + 1]; x++)
 			{
-				over[y * wide + x] = pixels[row + x] != 0;
+				final boolean hit = pixels[row + x] != 0;
+				over[y * wide + x] = hit;
+				if (!hit && y >= high / 2)
+				{
+					uncoveredLower++;
+				}
 			}
 		}
+		// Full-screen overlays (such as the GWD snowstorm) cover every pixel and would hide the map from black()
+		if (uncoveredLower == 0)
+		{
+			over = new boolean[0];
+			return false;
+		}
+		return true;
 	}
 
 	/** Arrows that point to a boat, and kinds of boats whose picture we do not know, if one is to be seen. */
@@ -544,25 +632,32 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** Whether there is a map that we know how to replace, and where. */
 	private boolean place(BufferProvider picture)
 	{
+		// 117 HD's scene FBO only covers the 3D viewport, which excludes the fixed-mode minimap
+		if (!client.isResized() && hook.hd())
+		{
+			return false;
+		}
 		final WorldView main = client.getTopLevelWorldView();
-		final Widget map = Minimap.widget(client);
-		if (main == null || map == null || !client.isResized() || client.getMinimapZoom() <= 0 || unknown(main) || Minimap.middle(client) == null)
+		final Widget map = mapWidget();
+		if (main == null || map == null || client.getMinimapZoom() <= 0 || unknown(main) || Minimap.middle(client) == null)
 		{
 			return false;
 		}
 		final Point at = map.getCanvasLocation();
 		final int newLeft = at.getX(), newTop = at.getY();
-		if (newLeft != left || newTop != top || wide != map.getWidth() || high != map.getHeight())
+		final boolean nowResized = client.isResized();
+		if (newLeft != left || newTop != top || wide != map.getWidth() || high != map.getHeight() || resized != nowResized)
 		{
 			looked = false;
 			over = new boolean[0];
 		}
 		left = newLeft;
 		top = newTop;
-		if (!shaped || wide != map.getWidth() || high != map.getHeight())
+		if (!shaped || wide != map.getWidth() || high != map.getHeight() || resized != nowResized)
 		{
 			wide = map.getWidth();
 			high = map.getHeight();
+			resized = nowResized;
 			final BufferedImage mask = Minimap.mask(client, sprites);
 			final boolean[] inside = Minimap.inside(wide, high, mask);
 			rows = new int[high * 2];
@@ -594,19 +689,29 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** Where the game does not want a map to be seen, it paints it black. */
 	private boolean black(BufferProvider picture, boolean between)
 	{
+		if (!inside(picture))
+		{
+			return false;
+		}
 		final int[] pixels = picture.getPixels();
+		int checked = 0;
 		for (int y = high / 2; y < high; y++)
 		{
 			final int row = (top + y) * picture.getWidth() + left;
 			for (int x = rows[y * 2]; x < rows[y * 2 + 1]; x++)
 			{
-				if ((pixels[row + x] & 0xFFFFFF) != 0 && !(between && over[y * wide + x]))
+				if (between && over[y * wide + x])
+				{
+					continue;
+				}
+				checked++;
+				if ((pixels[row + x] & 0xFFFFFF) != 0)
 				{
 					return false;
 				}
 			}
 		}
-		return true;
+		return checked > 0;
 	}
 
 	/** All of the map, or only where nothing was over it. */
@@ -988,7 +1093,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		final int west = (int) Math.floor(fromX + (left - MORE - 1) * scaleX), east = (int) Math.ceil(fromX + (left + wide + MORE + 1) * scaleX);
 		final int south = (int) Math.floor(fromY - (top + high + MORE + 1) * scaleY), north = (int) Math.ceil(fromY - (top - MORE - 1) * scaleY);
 		view.at(west, south, east - west, north - south, (float) (fromX + (left + wide / 2 + OFF_X) * scaleX), (float) (fromY - (top + high / 2 + OFF_Y) * scaleY),
-			(float) ((wide / 2f + MORE) * scaleX), (float) scaleX, (float) (scaleY / scaleX));
+			(float) ((Math.max(wide, high) / 2f + MORE) * scaleX), (float) scaleX, (float) (scaleY / scaleX));
 		view.of(focusX, focusY, zoom, yaw);
 
 		try

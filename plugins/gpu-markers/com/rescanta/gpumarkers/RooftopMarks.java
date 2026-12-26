@@ -102,8 +102,9 @@ final class RooftopMarks extends Takeover
 		{
 			return;
 		}
-		final Object some = ((Optional<?>) call(getNext, course)).orElse(null);
-		final List<?> after = some == null ? List.of() : (List<?>) some;
+		final Object raw = call(getNext, course);
+		final Object some = raw instanceof Optional ? ((Optional<?>) raw).orElse(null) : raw;
+		final List<?> after = some instanceof List ? (List<?>) some : List.of();
 		final int level = client.getBoostedSkillLevel(Skill.AGILITY);
 		for (Object o : (Object[]) get(obstacles, course))
 		{

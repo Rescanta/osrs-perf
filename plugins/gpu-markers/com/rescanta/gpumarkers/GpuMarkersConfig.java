@@ -202,7 +202,7 @@ public interface GpuMarkersConfig extends Config
 	@ConfigItem(
 		keyName = "wholeMinimap",
 		name = "Sharp minimap",
-		description = "The graphics card draws the whole minimap, in the resolution of the screen, also the one that Compact Orbs can put up. Not in fixed mode",
+		description = "The graphics card draws the whole minimap, in the resolution of the screen, in fixed and resizable modes",
 		position = 16
 	)
 	default boolean wholeMinimap()
@@ -247,6 +247,159 @@ public interface GpuMarkersConfig extends Config
 	default int distance()
 	{
 		return 104;
+	}
+
+	enum TileStyle
+	{
+		REGULAR("Regular"),
+		DASHED("Dashed"),
+		CORNERS("Corners");
+
+		private final String label;
+
+		TileStyle(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	@ConfigSection(
+		name = "Tile indicators",
+		description = "Line styles for RuneLite's Tile Indicators (hovered, destination and current tile)",
+		position = 1,
+		closedByDefault = true
+	)
+	String tileIndicatorStyles = "tileIndicatorStyles";
+
+	@ConfigItem(
+		keyName = "hoveredTileStyle",
+		name = "Hovered tile style",
+		description = "Line style for the tile under the mouse",
+		position = 0,
+		section = tileIndicatorStyles
+	)
+	default TileStyle hoveredTileStyle()
+	{
+		return TileStyle.REGULAR;
+	}
+
+	@ConfigItem(
+		keyName = "destinationTileStyle",
+		name = "Destination tile style",
+		description = "Line style for the destination tile",
+		position = 1,
+		section = tileIndicatorStyles
+	)
+	default TileStyle destinationTileStyle()
+	{
+		return TileStyle.REGULAR;
+	}
+
+	@ConfigItem(
+		keyName = "currentTileStyle",
+		name = "Current tile style",
+		description = "Line style for your true tile",
+		position = 2,
+		section = tileIndicatorStyles
+	)
+	default TileStyle currentTileStyle()
+	{
+		return TileStyle.REGULAR;
+	}
+
+	@Range(min = 2, max = 12)
+	@ConfigItem(
+		keyName = "tileIndicatorCornerSize",
+		name = "Corner size",
+		description = "How short each corner is (1 / size of a tile side): 5 matches Corner Tile Indicators, 7 matches Better NPC Highlight",
+		position = 3,
+		section = tileIndicatorStyles
+	)
+	default int tileIndicatorCornerSize()
+	{
+		return 5;
+	}
+
+	enum MinimapFrame
+	{
+		VANILLA("Vanilla"),
+		MINIMAL("Minimal"),
+		NONE("None");
+
+		private final String label;
+
+		MinimapFrame(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	@ConfigSection(
+		name = "Detached minimap",
+		description = "Movable minimap owned by GPU Markers, independent of the orbs",
+		position = 2,
+		closedByDefault = true
+	)
+	String detachedMinimapSection = "detachedMinimapSection";
+
+	@ConfigItem(
+		keyName = "detachedMinimap",
+		name = "Detach minimap",
+		description = "Draws a movable minimap on its own, separate from the orbs. Turn off Compact Orbs' Show Minimap to use its 1x4 / 2x2 / 4x1 orb layouts without its minimap. Not in fixed mode",
+		position = 0,
+		section = detachedMinimapSection
+	)
+	default boolean detachedMinimap()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = "detachedMinimapFrame",
+		name = "Frame",
+		description = "Border around the detached minimap",
+		position = 1,
+		section = detachedMinimapSection
+	)
+	default MinimapFrame detachedMinimapFrame()
+	{
+		return MinimapFrame.VANILLA;
+	}
+
+	@ConfigItem(
+		keyName = "detachedMinimapCompass",
+		name = "Show compass",
+		description = "Shows the clickable compass (Look North/East/South/West) on the detached minimap",
+		position = 2,
+		section = detachedMinimapSection
+	)
+	default boolean detachedMinimapCompass()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "detachedMinimapLogout",
+		name = "Show logout X",
+		description = "Shows the logout button on the detached minimap",
+		position = 3,
+		section = detachedMinimapSection
+	)
+	default boolean detachedMinimapLogout()
+	{
+		return true;
 	}
 
 	@ConfigItem(

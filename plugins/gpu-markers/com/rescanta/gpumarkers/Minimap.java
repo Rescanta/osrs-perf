@@ -133,9 +133,15 @@ public final class Minimap extends MapPainter
 	/** Whether there is a minimap in this frame; if not, nothing may be drawn. */
 	boolean begin(Client client, SpriteManager sprites, Graphics2D graphics)
 	{
+		return begin(client, sprites, graphics, null);
+	}
+
+	/** Whether there is a minimap in this frame; if not, nothing may be drawn. */
+	boolean begin(Client client, SpriteManager sprites, Graphics2D graphics, Widget override)
+	{
 		this.client = client;
 		final boolean resized = client.isResized();
-		final Widget map = widget(client);
+		final Widget map = override != null ? override : widget(client);
 		final LocalPoint middle = map == null ? null : middle(client);
 		final double zoom = client.getMinimapZoom();
 		final BufferProvider picture = client.getBufferProvider();
@@ -224,14 +230,18 @@ public final class Minimap extends MapPainter
 	/** Which pixels can be seen, row by row. */
 	static boolean[] inside(int width, int height, BufferedImage mask)
 	{
-		final boolean fits = mask != null && mask.getWidth() == width && mask.getHeight() == height;
+		final boolean fits = mask != null && mask.getWidth() <= width && mask.getHeight() <= height
+			&& width - mask.getWidth() <= 2 && height - mask.getHeight() <= 2;
+		final int corner = fits ? mask.getRGB(0, 0) : 0;
 		final boolean[] inside = new boolean[width * height];
 		for (int y = 0; y < height; y++)
 		{
 			for (int x = 0; x < width; x++)
 			{
 				final double dx = (x + 0.5) / width * 2 - 1, dy = (y + 0.5) / height * 2 - 1;
-				inside[y * width + x] = fits ? mask.getRGB(x, y) != mask.getRGB(0, 0) : dx * dx + dy * dy < 1;
+				inside[y * width + x] = fits
+					? x < mask.getWidth() && y < mask.getHeight() && mask.getRGB(x, y) != corner
+					: dx * dx + dy * dy < 1;
 			}
 		}
 		return inside;

@@ -15,35 +15,41 @@ final class IndicatorTiles extends Takeover
 {
 	private final Client client;
 	private final TileIndicatorsConfig config;
+	private final GpuMarkersConfig gpuConfig;
 
 	private final Look hovered = new Look(), destination = new Look(), current = new Look();
+	private int cornerSize = 5;
 
 	private static final class Look
 	{
 		private boolean on;
 		private int line, fill;
 		private float width;
+		private Layer.Style style = Layer.Style.WHOLE;
 
-		private void set(boolean on, Color line, Color fill, double width)
+		private void set(boolean on, Color line, Color fill, double width, GpuMarkersConfig.TileStyle style)
 		{
 			this.on = on;
 			this.line = line == null ? 0 : line.getRGB();
 			this.fill = fill == null ? 0 : fill.getRGB();
 			this.width = (float) width;
+			this.style = style == GpuMarkersConfig.TileStyle.DASHED ? Layer.Style.DASHES
+				: style == GpuMarkersConfig.TileStyle.CORNERS ? Layer.Style.CORNERS : Layer.Style.WHOLE;
 		}
 
-		private void draw(Layer to, int plane, LocalPoint at, float scale)
+		private void draw(Layer to, int plane, LocalPoint at, float scale, int cornerSize)
 		{
-			to.area(plane, at.getX(), at.getY(), 1, line, fill, width * scale, Layer.Style.WHOLE);
+			to.area(plane, at.getX(), at.getY(), 1, line, fill, width * scale, style, cornerSize);
 		}
 	}
 
-	IndicatorTiles(Client client, TileIndicatorsConfig config)
+	IndicatorTiles(Client client, TileIndicatorsConfig config, GpuMarkersConfig gpuConfig)
 	{
 		super("net.runelite.client.plugins.tileindicators.TileIndicatorsPlugin",
 			"net.runelite.client.plugins.tileindicators.TileIndicatorsOverlay", "tileindicators");
 		this.client = client;
 		this.config = config;
+		this.gpuConfig = gpuConfig;
 	}
 
 	@Override
@@ -60,9 +66,10 @@ final class IndicatorTiles extends Takeover
 	@Override
 	void settings()
 	{
-		hovered.set(config.highlightHoveredTile(), config.highlightHoveredColor(), config.hoveredTileFillColor(), config.hoveredTileBorderWidth());
-		destination.set(config.highlightDestinationTile(), config.highlightDestinationColor(), config.destinationTileFillColor(), config.destinationTileBorderWidth());
-		current.set(config.highlightCurrentTile(), config.highlightCurrentColor(), config.currentTileFillColor(), config.currentTileBorderWidth());
+		cornerSize = gpuConfig.tileIndicatorCornerSize();
+		hovered.set(config.highlightHoveredTile(), config.highlightHoveredColor(), config.hoveredTileFillColor(), config.hoveredTileBorderWidth(), gpuConfig.hoveredTileStyle());
+		destination.set(config.highlightDestinationTile(), config.highlightDestinationColor(), config.destinationTileFillColor(), config.destinationTileBorderWidth(), gpuConfig.destinationTileStyle());
+		current.set(config.highlightCurrentTile(), config.highlightCurrentColor(), config.currentTileFillColor(), config.currentTileBorderWidth(), gpuConfig.currentTileStyle());
 	}
 
 	@Override
@@ -80,7 +87,7 @@ final class IndicatorTiles extends Takeover
 			final Tile tile = wv.getSelectedSceneTile();
 			if (tile != null)
 			{
-				hovered.draw(to, plane, tile.getLocalLocation(), scale);
+				hovered.draw(to, plane, tile.getLocalLocation(), scale, cornerSize);
 			}
 		}
 		if (destination.on)
@@ -88,7 +95,7 @@ final class IndicatorTiles extends Takeover
 			final LocalPoint at = client.getLocalDestinationLocation();
 			if (at != null && at.getWorldView() == wv.getId())
 			{
-				destination.draw(to, plane, at, scale);
+				destination.draw(to, plane, at, scale, cornerSize);
 			}
 		}
 		if (current.on && player.getWorldView() == wv)
@@ -96,7 +103,7 @@ final class IndicatorTiles extends Takeover
 			final LocalPoint at = LocalPoint.fromWorld(wv, player.getWorldLocation());
 			if (at != null)
 			{
-				current.draw(to, plane, at, scale);
+				current.draw(to, plane, at, scale, cornerSize);
 			}
 		}
 	}
