@@ -144,6 +144,11 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private Scene painted;
 	/** The game's turn came in this frame; there is a map to be replaced, at the place below; ours is in the picture of the scene; the hole is there. */
 	private boolean seen, placed, inScene, open;
+	/** The scene of this frame is drawn or will be; the framebuffer it is in. */
+	private boolean started;
+	private int framebuffer;
+	/** The colour of the game's fade that is in the picture of the scene; with 117 HD, that is to go into it. */
+	private int fade;
 	/** It is the map of Compact Orbs. */
 	private boolean apart;
 	/** It is our own detached minimap in VIEWPORT_TRACKER_FRONT. */
@@ -339,6 +344,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public void sceneStarted(Scene scene, float cameraX, float cameraY, float cameraZ, float pitch, float yaw, int minLevel, int level, int maxLevel)
 	{
+		started = true;
+		fade = 0;
 		if (!enabled || broken || off)
 		{
 			showAgain();
@@ -436,6 +443,41 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		}
 		// The other one only if its turn never came
 		showAgain();
+	}
+
+	/**
+	 * The game's own map is part of the interface, so a fade of the screen leaves it as it is. Ours is in the scene, below the fade.
+	 * So the fade is laid over the scene here, and the map drawn once more on top.
+	 */
+	@Override
+	public int fading(int colour)
+	{
+		if (renderer == null || !open)
+		{
+			return colour;
+		}
+		if (!started)
+		{
+			// Still the picture of an earlier frame
+			return colour == fade ? 0 : colour;
+		}
+		started = false;
+		fade = colour;
+		if (!hook.hd())
+		{
+			state.keep();
+			try
+			{
+				state.into(framebuffer);
+				renderer.fade(fade);
+				renderer.draw(view);
+			}
+			finally
+			{
+				state.putBack();
+			}
+		}
+		return 0;
 	}
 
 	@Override
@@ -1104,6 +1146,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private void draw()
 	{
 		state.keep();
+		framebuffer = state.framebuffer;
 		final int[] viewport = state.viewport;
 		// As the GPU plugin and 117 HD work out the viewport, in pixels of the screen
 		double scaleX = 1, scaleY = 1, x = client.getViewportXOffset(), y = client.getViewportYOffset(), w = client.getViewportWidth(), h = client.getViewportHeight();
@@ -1132,6 +1175,10 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			renderer.still(sheet, pictures);
 			renderer.moving(boats, tiles, stillLines, lines, dots, signs, words, letters);
+			if (fade != 0)
+			{
+				renderer.fade(fade);
+			}
 			renderer.draw(view);
 		}
 		finally

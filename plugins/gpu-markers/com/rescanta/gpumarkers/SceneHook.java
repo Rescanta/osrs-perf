@@ -96,6 +96,15 @@ public class SceneHook implements DrawCallbacks
 		{
 		}
 
+		/**
+		 * After interfaceDone, if the game fades the screen: the colour, multiplied by its opacity, that the GPU plugin is about to lay
+		 * over the scene but not over the interface. Returns what is left for it to do.
+		 */
+		default int fading(int colour)
+		{
+			return colour;
+		}
+
 		default void sceneSwapped(Scene scene)
 		{
 		}
@@ -560,12 +569,17 @@ public class SceneHook implements DrawCallbacks
 	public void draw(int overlayColor)
 	{
 		each(Listener::interfaceDone);
+		final int[] fade = {overlayColor};
+		if (overlayColor != 0)
+		{
+			each(l -> fade[0] = l.fading(fade[0]));
+		}
 		final Tap t = tap;
 		if (t != null)
 		{
 			t.call("draw", null, 0, null, false);
 		}
-		gpu.draw(overlayColor);
+		gpu.draw(fade[0]);
 		if (t != null)
 		{
 			t.call("draw", null, 0, null, true);

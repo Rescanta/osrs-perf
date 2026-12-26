@@ -82,6 +82,8 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
 - Small differences in a live client: turns of half a second with and without, FPS limit 200, and compare neighbouring turns. With a 60 FPS cap or turns of 3 s they drown.
 - With an FPS cap, a client that waits longer between frames has slower slow frames. Compare without the cap.
 - NVIDIA runs the fragment shader 4 times a pixel at 16x antialiasing and halves `dFdx`: never take a line's width from `fwidth`.
+- When the game fades the screen, the GPU plugin lays that colour over the scene but not over the interface. What we draw into the scene in place of something in the interface, such as
+  the minimap, has to be drawn after it: `GpuMap.fading`.
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,
   and can stop RuneLite's own classes there from loading. Use reflection for package-private things.
 - Jagex's classes are obfuscated and their names change with each game update.

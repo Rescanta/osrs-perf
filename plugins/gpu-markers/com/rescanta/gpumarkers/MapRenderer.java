@@ -11,6 +11,8 @@ import static org.lwjgl.opengl.GL33C.*;
 final class MapRenderer
 {
 	private static final int COLOUR = 0;
+	/** Of a viewport, that every graphics card with OpenGL 4 can do. */
+	private static final int LARGEST = 16384;
 	/** Beside lines: how dark the edge of a mark is. */
 	private static final float DARK = 0.45f;
 
@@ -165,8 +167,8 @@ final class MapRenderer
 		}
 	}
 
-	private final Program ground, flat, line, sprite, dot, sign, word;
-	private final int uFirst, uWide, uUnit;
+	private final Program ground, flat, line, sprite, dot, sign, word, fade;
+	private final int uFirst, uWide, uUnit, uColour;
 	private final Batch flats = new Batch(false, 2, COLOUR), walls = new Batch(true, 4, COLOUR);
 	private final Batch symbols = new Batch(true, 2, 4, 2), icons = new Batch(true, 2, 4, 2), boats = new Batch(true, 2, 4, 2, 1);
 	private final Batch tiles = new Batch(false, 2, COLOUR);
@@ -194,9 +196,11 @@ final class MapRenderer
 		dot = new Program("mapdot", vert, frag);
 		sign = new Program("mapsign", vert, frag);
 		word = new Program("mapword", vert, frag);
+		fade = new Program("mapfade", "", frag);
 		uFirst = ground.uniform("first");
 		uWide = line.uniform("wide");
 		uUnit = sprite.uniform("unit");
+		uColour = fade.uniform("colour");
 		for (Program p : programs())
 		{
 			glUseProgram(p.id);
@@ -216,7 +220,7 @@ final class MapRenderer
 
 	private Program[] programs()
 	{
-		return new Program[]{ground, flat, line, sprite, dot, sign, word};
+		return new Program[]{ground, flat, line, sprite, dot, sign, word, fade};
 	}
 
 	// ---- what is on it. All of these leave the texture unit UNIT active
@@ -333,9 +337,23 @@ final class MapRenderer
 
 	// ---- drawing
 
+	/** All of the framebuffer that is bound, in a colour multiplied by its opacity. Changes the same as draw. */
+	void fade(int argb)
+	{
+		glViewport(0, 0, LARGEST, LARGEST);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		glUseProgram(fade.id);
+		glUniform4f(uColour, (argb >> 16 & 0xFF) / 255f, (argb >> 8 & 0xFF) / 255f, (argb & 0xFF) / 255f, (argb >>> 24) / 255f);
+		glBindVertexArray(empty);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindVertexArray(0);
+	}
+
 	/** Into the framebuffer that is bound. Changes viewport, blending and program: see State. */
 	void draw(View v)
 	{
+		glActiveTexture(GL_TEXTURE0 + MarkRenderer.UNIT);
 		glViewport(v.x, v.y, v.width, v.height);
 		glDisable(GL_BLEND);
 		ground.use(v);
@@ -426,6 +444,8 @@ final class MapRenderer
 		private static final int[] SWITCHES = {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST};
 		private final boolean[] on = new boolean[SWITCHES.length];
 		final int[] viewport = new int[4];
+		int framebuffer;
+		private boolean elsewhere;
 		private int unit, program, from, to, fromAlpha, toAlpha;
 
 		void keep()
@@ -435,6 +455,7 @@ final class MapRenderer
 				on[i] = glIsEnabled(SWITCHES[i]);
 			}
 			glGetIntegerv(GL_VIEWPORT, viewport);
+			framebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
 			unit = glGetInteger(GL_ACTIVE_TEXTURE);
 			program = glGetInteger(GL_CURRENT_PROGRAM);
 			from = glGetInteger(GL_BLEND_SRC_RGB);
@@ -446,8 +467,20 @@ final class MapRenderer
 			glDisable(GL_SCISSOR_TEST);
 		}
 
+		/** Draws into another framebuffer until everything is put back. */
+		void into(int other)
+		{
+			elsewhere = true;
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, other);
+		}
+
 		void putBack()
 		{
+			if (elsewhere)
+			{
+				elsewhere = false;
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+			}
 			for (int i = 0; i < on.length; i++)
 			{
 				if (on[i])
