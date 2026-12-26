@@ -67,6 +67,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** The tip of the white arrow for the course, from the middle. The game knows 16 courses. */
 	private static final float COURSE_AT = 35.5f;
 	private static final double COURSE = Math.PI / 8;
+	/** At least one in so many pixels of its lower half has to be free to tell a black map. One in so many of all may be bright on one that stays black. */
+	private static final int FREE = 10, STRAY = 150;
 	/** From the middle of the largest boat to its end, in tiles. */
 	private static final int BOAT = 7;
 	private static final float FLAG = 0, HINT = 1, WHITE = 2;
@@ -147,10 +149,14 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** It is our own detached minimap in VIEWPORT_TRACKER_FRONT. */
 	private boolean own;
 	private DetachedMap detached;
-	/** Of that one: what was painted over the map in the last frame, if there was time to look before the game paints it again. */
+	/**
+	 * Of that one: what was painted over the map when we last looked, which is just before the game paints it again. Kept until the map
+	 * is moved: without it, the frame around a black map makes it look like one that is not black.
+	 */
 	private boolean[] over = {};
 	private boolean look, looked;
-	private boolean judged, dark;
+	/** The game has painted it black, in this frame and in the last one. */
+	private boolean judged, dark, wasDark;
 	private Font font;
 
 	/** What the sheet was read from. */
@@ -316,7 +322,6 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	{
 		checkAgain = true;
 		looked = look = false;
-		over = new boolean[0];
 		scene = painted = null;
 		sheet.forget();
 		itemsChanged = true;
@@ -361,6 +366,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		placed &= seen && apart == nowApart && own == nowOwn;
 		own = nowOwn;
 		apart = nowApart;
+		wasDark = dark;
 		seen = open = inScene = judged = dark = false;
 		final boolean same = placed && painted == client.getTopLevelWorldView().getScene();
 		looked &= same && apart;
@@ -547,12 +553,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		if (!judged)
 		{
 			judged = true;
-			dark = placed && black(picture, looked && over.length == wide * high);
-			if (dark)
-			{
-				looked = false;
-				over = new boolean[0];
-			}
+			// A menu that is opened over a black map is not the map coming back
+			dark = placed && (wasDark && client.isMenuOpen() || black(picture, over.length == wide * high));
 			placed &= !dark;
 			open &= !dark;
 		}
@@ -570,7 +572,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			over = new boolean[wide * high];
 		}
 		final int[] pixels = picture.getPixels();
-		int uncoveredLower = 0;
+		int free = 0, all = 0;
 		for (int y = 0; y < high; y++)
 		{
 			final int row = (top + y) * picture.getWidth() + left;
@@ -578,14 +580,15 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			{
 				final boolean hit = pixels[row + x] != 0;
 				over[y * wide + x] = hit;
-				if (!hit && y >= high / 2)
+				if (y >= high / 2)
 				{
-					uncoveredLower++;
+					all++;
+					free += hit ? 0 : 1;
 				}
 			}
 		}
-		// Full-screen overlays (such as the GWD snowstorm) cover every pixel and would hide the map from black()
-		if (uncoveredLower == 0)
+		// Snow over the whole screen, as in the God Wars Dungeon, would leave black() nothing to judge by, or a few pixels that happen to be black
+		if (free * FREE < all)
 		{
 			over = new boolean[0];
 			return false;
@@ -686,7 +689,10 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		return left >= 0 && top >= 0 && left + wide <= picture.getWidth() && top + high <= picture.getHeight();
 	}
 
-	/** Where the game does not want a map to be seen, it paints it black. */
+	/**
+	 * Where the game does not want a map to be seen, it paints it black. Looks at the lower half, and if between only where nothing was
+	 * over it. If it was black before, a few other pixels do not count: a number that changes over it.
+	 */
 	private boolean black(BufferProvider picture, boolean between)
 	{
 		if (!inside(picture))
@@ -694,7 +700,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			return false;
 		}
 		final int[] pixels = picture.getPixels();
-		int checked = 0;
+		int checked = 0, bright = 0;
 		for (int y = high / 2; y < high; y++)
 		{
 			final int row = (top + y) * picture.getWidth() + left;
@@ -705,7 +711,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 					continue;
 				}
 				checked++;
-				if ((pixels[row + x] & 0xFFFFFF) != 0)
+				if ((pixels[row + x] & 0xFFFFFF) != 0 && (!wasDark || ++bright * STRAY > wide * high))
 				{
 					return false;
 				}
