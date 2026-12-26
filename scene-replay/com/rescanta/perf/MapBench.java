@@ -49,7 +49,7 @@ public final class MapBench
 	/** What is marked. */
 	private static final class Marks
 	{
-		private final List<int[]> tiles = new ArrayList<>(), sides = new ArrayList<>(), squares = new ArrayList<>(), dots = new ArrayList<>();
+		private final List<int[]> tiles = new ArrayList<>(), sides = new ArrayList<>(), squares = new ArrayList<>(), dots = new ArrayList<>(), route = new ArrayList<>();
 		private final List<String> names = new ArrayList<>();
 	}
 
@@ -140,6 +140,14 @@ public final class MapBench
 			look.dots.add(new int[]{(48 + 3 * i) * 128 + 64, 57 * 128 + 64, 0x00FFFF});
 		}
 
+		// As Shortest Path shows its route: whole tiles that can be seen through
+		final Marks path = new Marks();
+		for (int i = 0; i < 60; i++)
+		{
+			path.route.add(new int[]{i < 30 ? 32 + i : 62, i < 30 ? 63 : 63 - (i - 30), 0x80FF0000});
+		}
+		look.route.addAll(path.route);
+
 		look(look, new File(out, "map.png"));
 		int failures = 0;
 		failures += same("dots", town, false);
@@ -151,6 +159,7 @@ public final class MapBench
 		one.squares.addAll(doom.squares);
 		time("68 tiles", tilesOnly, false);
 		time("a square of 21 tiles", one, false);
+		time("a route of 60 tiles", path, false);
 		time("nothing", none, false);
 		time("100 NPCs with a dot", town, false);
 		time("100 NPCs with a dot and a name", town, true);
@@ -273,6 +282,26 @@ public final class MapBench
 			graphics.setClip(null);
 			graphics.setRenderingHints(hints);
 		}
+		if (!m.route.isEmpty())
+		{
+			graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+			graphics.setClip(clip);
+			for (int[] t : m.route)
+			{
+				final Point p = spot(t[0] * 128 + 64, t[1] * 128 + 64);
+				if (p != null)
+				{
+					final double angle = yaw * Math.PI / 8192;
+					final int side = (int) Math.round(zoom);
+					graphics.setColor(new Color(t[2], true));
+					graphics.rotate(angle, p.x, p.y);
+					graphics.fillRect((int) Math.round(p.x - zoom / 2), (int) Math.round(p.y - zoom / 2), side, side);
+					graphics.rotate(-angle, p.x, p.y);
+				}
+			}
+			graphics.setClip(null);
+			graphics.setRenderingHints(hints);
+		}
 		for (int i = 0; i < m.dots.size(); i++)
 		{
 			final int[] d = m.dots.get(i);
@@ -295,6 +324,7 @@ public final class MapBench
 		to.on(null);
 		m.tiles.forEach(t -> to.tile(t[0], t[1], Mark.ALL, t[2]));
 		m.sides.forEach(t -> to.tile(t[0], t[1], t[2], t[3]));
+		m.route.forEach(t -> to.fill(t[0], t[1], t[2]));
 		to.done();
 		return to;
 	}
@@ -388,6 +418,11 @@ public final class MapBench
 		final MapMarks semi = new MapMarks();
 		semi.on(null);
 		semi.tile(52, 52, Mark.ALL, 0x80FF0000);
+		for (int i = 0; i < 104; i++)
+		{
+			semi.fill(i, 50, 0x80FF0000);
+			semi.fill(50, i, 0x8000FF00);
+		}
 		semi.done();
 		for (int y : new int[]{0, 900, 16220})
 		{

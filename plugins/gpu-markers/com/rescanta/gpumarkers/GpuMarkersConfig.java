@@ -176,10 +176,22 @@ public interface GpuMarkersConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "shortestPath",
+		name = "Shortest Path",
+		description = "The route, its numbers and what to use on the way. The world map stays with the plugin, and so does the style with sprites",
+		position = 14,
+		section = plugins
+	)
+	default boolean shortestPath()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "belowCharacters",
 		name = "Improved Tile Indicators",
 		description = "Turns off its slow way to put marks below characters. Marks drawn here are below all characters",
-		position = 14,
+		position = 15,
 		section = plugins
 	)
 	default boolean belowCharacters()
@@ -191,7 +203,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "minimap",
 		name = "Minimap too",
 		description = "Also draws what these plugins show on the minimap. Whether they show it is still set in each of them",
-		position = 15,
+		position = 16,
 		section = plugins
 	)
 	default boolean minimap()
@@ -203,7 +215,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "wholeMinimap",
 		name = "Sharp minimap",
 		description = "The graphics card draws the whole minimap, in the resolution of the screen, in fixed and resizable modes",
-		position = 16
+		position = 17
 	)
 	default boolean wholeMinimap()
 	{

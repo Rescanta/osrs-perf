@@ -57,46 +57,66 @@ public final class TakeoverBench
 		return to;
 	}
 
+	/** A recorded scene with the player in it, as plugins see it through the game's interfaces. */
+	static final class Place
+	{
+		final Bench bench;
+		final Bench.Shot shot;
+		final Bench.Camera camera;
+		final Ground ground;
+		final WorldView view;
+
+		Place(Path recording, int which) throws Exception
+		{
+			Bench.context();
+			bench = new Bench();
+			final Bench.Shot s = shot = Bench.shot(Replay.children(recording, "shot-").get(which));
+			final Path map = recording.resolve(String.format("map-%03d", s.map));
+			final Bench.Camera camera = this.camera = Bench.cameras(recording).get(s.frame);
+			bench.settings(s);
+			bench.map(map);
+
+			ground = MarksBench.ground(map);
+			final int from = GpuInside.<Integer>get(ground, "offset");
+			final int[][][] heights = part(GpuInside.<int[][][]>get(ground, "heights"), from);
+			final byte[][][] settings = part(GpuInside.<byte[][][]>get(ground, "settings"), from);
+			final Map<String, Function<Object[], Object>> says = bench.viewSays, player = new HashMap<>();
+			says.put("getBaseX", a -> BASE_X);
+			says.put("getBaseY", a -> BASE_Y);
+			says.put("getSizeX", a -> 104);
+			says.put("getSizeY", a -> 104);
+			says.put("getTileHeights", a -> heights);
+			says.put("getTileSettings", a -> settings);
+			final byte[][][] extended = GpuInside.get(ground, "settings");
+			bench.sceneSays.put("getExtendedTileSettings", a -> extended);
+			says.put("getTileHeight", a ->
+			{
+				final int x = (int) a[0], y = (int) a[1], fx = x & 127, fy = y & 127;
+				final int[][] h = heights[(int) a[2]];
+				final int south = h[x >> 7][y >> 7] * (128 - fx) + h[Math.min(103, (x >> 7) + 1)][y >> 7] * fx >> 7,
+					north = h[x >> 7][Math.min(103, (y >> 7) + 1)] * (128 - fx) + h[Math.min(103, (x >> 7) + 1)][Math.min(103, (y >> 7) + 1)] * fx >> 7;
+				return south * (128 - fy) + north * fy >> 7;
+			});
+			final WorldView wv = view = bench.client.getTopLevelWorldView();
+			final LocalPoint me = new LocalPoint(camera.playerX, camera.playerY, wv);
+			player.put("getLocalLocation", a -> me);
+			player.put("getWorldView", a -> wv);
+			final Player self = Bench.stand(Player.class, player);
+			bench.clientSays.put("getLocalPlayer", a -> self);
+			bench.clientSays.put("getWorldView", a -> wv);
+		}
+	}
+
 	public static void main(String[] args) throws Exception
 	{
-		Bench.context();
-		final Path recording = Paths.get(args[0]), out = Files.createDirectories(Paths.get(args[1]));
-		final Bench bench = new Bench();
-		final List<Bench.Camera> cameras = Bench.cameras(recording);
-		final Bench.Shot s = Bench.shot(Replay.children(recording, "shot-").get(0));
-		final Path map = recording.resolve(String.format("map-%03d", s.map));
-		final Bench.Camera camera = cameras.get(s.frame);
-		bench.settings(s);
-		bench.map(map);
-
-		final Ground ground = MarksBench.ground(map);
-		final int from = GpuInside.<Integer>get(ground, "offset");
-		final int[][][] heights = part(GpuInside.<int[][][]>get(ground, "heights"), from);
-		final byte[][][] settings = part(GpuInside.<byte[][][]>get(ground, "settings"), from);
-		final Map<String, Function<Object[], Object>> view = bench.viewSays, player = new HashMap<>(), config = new HashMap<>();
-		view.put("getBaseX", a -> BASE_X);
-		view.put("getBaseY", a -> BASE_Y);
-		view.put("getSizeX", a -> 104);
-		view.put("getSizeY", a -> 104);
-		view.put("getTileHeights", a -> heights);
-		view.put("getTileSettings", a -> settings);
-		final byte[][][] extended = GpuInside.get(ground, "settings");
-		bench.sceneSays.put("getExtendedTileSettings", a -> extended);
-		view.put("getTileHeight", a ->
-		{
-			final int x = (int) a[0], y = (int) a[1], fx = x & 127, fy = y & 127;
-			final int[][] h = heights[(int) a[2]];
-			final int south = h[x >> 7][y >> 7] * (128 - fx) + h[Math.min(103, (x >> 7) + 1)][y >> 7] * fx >> 7,
-				north = h[x >> 7][Math.min(103, (y >> 7) + 1)] * (128 - fx) + h[Math.min(103, (x >> 7) + 1)][Math.min(103, (y >> 7) + 1)] * fx >> 7;
-			return south * (128 - fy) + north * fy >> 7;
-		});
-		final WorldView wv = bench.client.getTopLevelWorldView();
-		final LocalPoint me = new LocalPoint(camera.playerX, camera.playerY, wv);
-		player.put("getLocalLocation", a -> me);
-		player.put("getWorldView", a -> wv);
-		final Player self = Bench.stand(Player.class, player);
-		bench.clientSays.put("getLocalPlayer", a -> self);
-		bench.clientSays.put("getWorldView", a -> wv);
+		final Path out = Files.createDirectories(Paths.get(args[1]));
+		final Place place = new Place(Paths.get(args[0]), 0);
+		final Bench bench = place.bench;
+		final Bench.Shot s = place.shot;
+		final Bench.Camera camera = place.camera;
+		final WorldView wv = place.view;
+		final Ground ground = place.ground;
+		final Map<String, Function<Object[], Object>> config = new HashMap<>();
 
 		final GroundItemsPlugin plugin = new GroundItemsPlugin();
 		final Table<WorldPoint, Integer, Object> items = GpuInside.get(plugin, "collectedGroundItems");

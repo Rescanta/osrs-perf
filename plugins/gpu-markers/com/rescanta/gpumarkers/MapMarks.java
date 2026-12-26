@@ -3,10 +3,11 @@ package com.rescanta.gpumarkers;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.LongStream;
 import net.runelite.api.WorldView;
 
 /**
- * Takes marks for the minimap: lines along the sides of tiles. Places are corners of tiles in the scene, colours ARGB.
+ * Takes marks for the minimap: lines along the sides of tiles, and whole tiles. Places are corners of tiles in the scene, colours ARGB.
  * This one keeps them until they change. A side is kept once, however many tiles share it, and sides in a row become one line.
  */
 public class MapMarks
@@ -19,6 +20,8 @@ public class MapMarks
 	{
 		private long[] keys = new long[16];
 		private int count;
+		private long[] tiles = {};
+		private int tileCount;
 
 		private void add(boolean alongX, int row, int at)
 		{
@@ -28,14 +31,24 @@ public class MapMarks
 			}
 			keys[count++] = (alongX ? 0 : 1L << 44) | (long) (row + ZERO) << 22 | at + ZERO;
 		}
+
+		private void fill(int x, int y)
+		{
+			if (tileCount == tiles.length)
+			{
+				tiles = Arrays.copyOf(tiles, Math.max(16, tileCount * 2));
+			}
+			tiles[tileCount++] = (long) (x + ZERO) << 22 | y + ZERO;
+		}
 	}
 
-	/** Four numbers a line: from x and y, to x and y. */
+	/** Four numbers a line: from x and y, to x and y. And whole tiles, x and y of each; they lie below all lines. */
 	static final class Lines
 	{
 		final int argb;
 		int[] ends = new int[16];
 		int count;
+		int[] tiles = {};
 
 		private Lines(int argb)
 		{
@@ -86,6 +99,15 @@ public class MapMarks
 		for (int i = from; i < until; i++)
 		{
 			to.add(alongX, alongX ? y0 : x0, i);
+		}
+	}
+
+	/** A whole tile. Two of a colour on the same one count once. */
+	public void fill(int x, int y, int argb)
+	{
+		if (argb >>> 24 > Network.INVISIBLE)
+		{
+			collected.computeIfAbsent(view, v -> new LinkedHashMap<>()).computeIfAbsent(argb, c -> new Sides()).fill(x, y);
 		}
 	}
 
@@ -162,6 +184,7 @@ public class MapMarks
 				to.add(row, from, row, until);
 			}
 		}
+		to.tiles = Arrays.stream(s.tiles, 0, s.tileCount).distinct().flatMap(t -> LongStream.of(t >> 22, t & (1 << 22) - 1)).mapToInt(at -> (int) at - ZERO).toArray();
 		return to;
 	}
 

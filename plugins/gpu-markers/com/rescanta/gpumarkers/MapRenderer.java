@@ -169,6 +169,7 @@ final class MapRenderer
 	private final int uFirst, uWide, uUnit;
 	private final Batch flats = new Batch(false, 2, COLOUR), walls = new Batch(true, 4, COLOUR);
 	private final Batch symbols = new Batch(true, 2, 4, 2), icons = new Batch(true, 2, 4, 2), boats = new Batch(true, 2, 4, 2, 1);
+	private final Batch tiles = new Batch(false, 2, COLOUR);
 	private final Batch stillLines = new Batch(true, 4, COLOUR), lines = new Batch(true, 4, COLOUR);
 	private final Batch dots = new Batch(true, 3, COLOUR), signs = new Batch(true, 4), words = new Batch(true, 2, 4, 2, COLOUR);
 	private final int empty = glGenVertexArrays();
@@ -301,9 +302,10 @@ final class MapRenderer
 		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 	}
 
-	void moving(MapSheet.Records boats, MapSheet.Records stillLines, MapSheet.Records lines, MapSheet.Records dots, MapSheet.Records signs, MapSheet.Records words, Letters from)
+	void moving(MapSheet.Records boats, MapSheet.Records tiles, MapSheet.Records stillLines, MapSheet.Records lines, MapSheet.Records dots, MapSheet.Records signs, MapSheet.Records words, Letters from)
 	{
 		this.boats.moving(boats);
+		this.tiles.moving(tiles);
 		this.stillLines.moving(stillLines);
 		this.lines.moving(lines);
 		this.dots.moving(dots);
@@ -356,6 +358,12 @@ final class MapRenderer
 		lines(v, walls, between(v.tile * 0.23f, Math.max(1.1f, 1.25f * part), 2.35f * part), between(v.tile * 0.11f, 0.55f * part, 0.95f * part), 0.42f + 0.16f * near);
 		sprites(v, symbols, pictures, MapPictures.ROOM, v.tile / 4);
 		sprites(v, boats, boatPictures, MapPictures.BOAT_ROOM, v.tile / 4);
+		if (tiles.count > 0)
+		{
+			flat.use(v);
+			glBindVertexArray(tiles.vao);
+			glDrawArrays(GL_TRIANGLES, 0, tiles.count);
+		}
 		final float wide = Math.max(1.35f, 1.55f * part);
 		lines(v, stillLines, wide, 0.65f * part, DARK);
 		lines(v, lines, wide, 0.65f * part, DARK);
@@ -464,7 +472,7 @@ final class MapRenderer
 		{
 			glDeleteProgram(p.id);
 		}
-		for (Batch b : new Batch[]{flats, walls, symbols, icons, boats, stillLines, lines, dots, signs, words})
+		for (Batch b : new Batch[]{flats, walls, symbols, icons, boats, tiles, stillLines, lines, dots, signs, words})
 		{
 			b.free();
 		}

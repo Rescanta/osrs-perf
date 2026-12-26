@@ -2,6 +2,7 @@ package com.rescanta.gpumarkers;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.List;
 import net.runelite.api.WorldView;
 
@@ -112,6 +113,12 @@ public final class Layer
 	int width(String text)
 	{
 		return letters.width(text);
+	}
+
+	/** From one line of text to the next, in pixels of the font. */
+	int lineHeight()
+	{
+		return letters.lineHeight();
 	}
 
 	/** Text that changes all the time, letter by letter: every one is drawn only once. From is where it begins. */
@@ -299,6 +306,104 @@ public final class Layer
 			p[1] = there ? ground.height(ground.levelClamped(plane, x, y), x, y) : NOWHERE;
 		}
 		closed(count, line, width);
+	}
+
+	private int wayPlane, wayPoints;
+
+	/** A line from point to point: startWay(), way() for each and endWay(), or endRound() to close it. */
+	void startWay(int plane)
+	{
+		wayPlane = plane;
+		wayPoints = 0;
+	}
+
+	/** On the ground, two in a row must not be the same. */
+	void way(float x, float y)
+	{
+		if (around.length <= wayPoints)
+		{
+			around = Arrays.copyOf(around, around.length * 2);
+			for (int i = wayPoints; i < around.length; i++)
+			{
+				around[i] = new float[3];
+			}
+		}
+		onGround(around[wayPoints++], wayPlane, x, y);
+	}
+
+	void endWay(int line, float width)
+	{
+		if (line >>> 24 <= Network.INVISIBLE || width <= 0)
+		{
+			return;
+		}
+		final float half = width / 2;
+		for (int i = 0; i < wayPoints - 1; i++)
+		{
+			final boolean first = i == 0, last = i == wayPoints - 2;
+			final float[] a = around[i], b = around[i + 1];
+			if (a[1] != NOWHERE && b[1] != NOWHERE)
+			{
+				final float[] before = first ? a : around[i - 1], after = last ? b : around[i + 2];
+				segment(a, b, before, after, half, first || before[1] == NOWHERE ? Pieces.END : half, last || after[1] == NOWHERE ? Pieces.END : half, line);
+			}
+		}
+	}
+
+	void endRound(int line, float width)
+	{
+		if (line >>> 24 > Network.INVISIBLE && width > 0 && wayPoints > 2)
+		{
+			closed(wayPoints, line, width);
+		}
+	}
+
+	private void onGround(float[] to, int plane, float x, float y)
+	{
+		final int sceneX = (int) Math.floor(x / TILE), sceneY = (int) Math.floor(y / TILE);
+		to[0] = x;
+		to[1] = ground.has(sceneX, sceneY) ? ground.height(ground.level(plane, sceneX, sceneY), x, y) : NOWHERE;
+		to[2] = y;
+	}
+
+	/** On the ground around a point, as long and as wide as twice its size. Dx, dy: where it points to, of length 1. */
+	void arrow(int plane, float x, float y, float dx, float dy, float size, int argb)
+	{
+		room(3);
+		onGround(around[0], plane, x + dx * size, y + dy * size);
+		onGround(around[1], plane, x - (dx + dy) * size, y - (dy - dx) * size);
+		onGround(around[2], plane, x - (dx - dy) * size, y - (dy + dx) * size);
+		if (argb >>> 24 > Network.INVISIBLE && around[0][1] != NOWHERE && around[1][1] != NOWHERE && around[2][1] != NOWHERE)
+		{
+			pieces.fill(around[0], around[1], around[2], around[2], argb);
+		}
+	}
+
+	private static final int ROUND = 24;
+
+	/** On the ground. */
+	void ring(int plane, float x, float y, float radius, int line, float width)
+	{
+		startWay(plane);
+		for (int i = 0; i < ROUND; i++)
+		{
+			way(x + radius * (float) Math.cos(2 * Math.PI * i / ROUND), y + radius * (float) Math.sin(2 * Math.PI * i / ROUND));
+		}
+		endRound(line, width);
+	}
+
+	void disc(int plane, float x, float y, float radius, int argb)
+	{
+		// Its outline first, then strips across it
+		ring(plane, x, y, radius, 0, 0);
+		for (int i = 0; i < ROUND / 2 - 1; i++)
+		{
+			final float[] a = around[i], b = around[i + 1], c = around[ROUND - 1 - i], d = around[ROUND - 2 - i];
+			if (argb >>> 24 > Network.INVISIBLE && a[1] != NOWHERE && b[1] != NOWHERE && c[1] != NOWHERE && d[1] != NOWHERE)
+			{
+				pieces.fill(a, b, c, d, argb);
+			}
+		}
 	}
 
 	private float[] xs(int tiles)

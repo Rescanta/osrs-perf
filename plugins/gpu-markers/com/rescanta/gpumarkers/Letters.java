@@ -74,6 +74,11 @@ final class Letters
 		return metrics.stringWidth(text);
 	}
 
+	int lineHeight()
+	{
+		return metrics.getHeight();
+	}
+
 	Place place(String text, Behind behind)
 	{
 		final Map<String, Place> of = places.get(behind.ordinal());

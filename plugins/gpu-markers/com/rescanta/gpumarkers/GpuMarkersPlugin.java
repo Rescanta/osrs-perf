@@ -153,6 +153,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		synchronized (this)
 		{
 			held = List.of(
+				new Held(new PathTiles(client)),
 				new Held(new PackTiles()),
 				new Held(new GroundTiles(configManager.getConfig(GroundMarkerConfig.class))),
 				new Held(new LineTiles()),
@@ -547,6 +548,19 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		if (muted == null)
 		{
 			unmute(h);
+			// With some settings a plugin's marks are not ours to draw
+			h.aside.removeIf(o ->
+			{
+				if (h.marks.draws(o.getClass().getName()))
+				{
+					return false;
+				}
+				if (h.marks.overlayThere(o))
+				{
+					overlayManager.add(o);
+				}
+				return true;
+			});
 		}
 		else
 		{

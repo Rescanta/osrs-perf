@@ -380,6 +380,14 @@ public final class Minimap extends MapPainter
 		}
 		for (Lines l : all)
 		{
+			for (int i = 0; i < l.tiles.length; i += 2)
+			{
+				area(l.tiles[i], l.tiles[i + 1]);
+			}
+			paint(l.argb);
+		}
+		for (Lines l : all)
+		{
 			for (int i = 0; i < l.count * 4; i += 4)
 			{
 				trace(l.ends[i], l.ends[i + 1], l.ends[i + 2], l.ends[i + 3]);
@@ -422,6 +430,45 @@ public final class Minimap extends MapPainter
 			batching = false;
 		}
 		paint(argb);
+	}
+
+	@Override
+	public void fill(int x, int y, int argb)
+	{
+		if (placed && argb >>> 24 > Network.INVISIBLE)
+		{
+			area(x, y);
+			paint(argb);
+		}
+	}
+
+	/**
+	 * Every pixel whose middle is on the tile: neighbours have none in common and leave none out. A hair beside the middle, because
+	 * with the camera straight the sides run through the middles, and there the game's rounding would decide.
+	 */
+	private void area(int tileX, int tileY)
+	{
+		final float x0 = startX + tileX * xx + tileY * yx, y0 = startY + tileX * xy + tileY * yy, size = xx * yy - xy * yx;
+		final int fromX = Math.max(0, (int) Math.floor(x0 + Math.min(xx, 0) + Math.min(yx, 0))), toX = Math.min(wide - 1, (int) Math.ceil(x0 + Math.max(xx, 0) + Math.max(yx, 0)));
+		final int fromY = Math.max(0, (int) Math.floor(y0 + Math.min(xy, 0) + Math.min(yy, 0))), toY = Math.min(high - 1, (int) Math.ceil(y0 + Math.max(xy, 0) + Math.max(yy, 0)));
+		for (int y = fromY; y <= toY; y++)
+		{
+			for (int x = fromX; x <= toX; x++)
+			{
+				final float dx = x + 0.51f - x0, dy = y + 0.51f - y0, along = (dx * yy - dy * yx) / size, up = (dy * xx - dx * xy) / size;
+				if (along >= 0 && along < 1 && up >= 0 && up < 1)
+				{
+					cover(y * wide + x, 255);
+				}
+			}
+		}
+		if (fromX <= toX && fromY <= toY)
+		{
+			minX = Math.min(minX, fromX);
+			maxX = Math.max(maxX, toX);
+			minY = Math.min(minY, fromY);
+			maxY = Math.max(maxY, toY);
+		}
 	}
 
 	/** A line of one pixel. Where lines of a colour meet or cross, none covers more than the others. */

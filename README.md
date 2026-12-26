@@ -49,7 +49,7 @@ It has no marks of its own. You mark things and set colors and widths in the plu
 
 - **Tiles and lines:** Ground Markers, Tile Packs, Line Markers, Radius Markers, Tile Indicators
 - **NPCs and objects:** Better NPC Highlight, Demonic Larva Tracker, Object Markers, Fishing
-- **Others:** Agility, Rooftop Agility Improved, Ground Items, Sailing
+- **Others:** Agility, Rooftop Agility Improved, Ground Items, Sailing, [Shortest Path](https://github.com/Skretzo/shortest-path) (its route in the scene and on the minimap; the world map and the style Sprite markers stay with it)
 
 Each can be turned off in its settings. Improved Tile Indicators' slow way to put marks below characters is turned off too, since it is not needed any more.
 Menus, round timers and pictures stay with the plugins. If a plugin has changed too much

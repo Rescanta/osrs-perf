@@ -174,7 +174,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private float focusX, focusY, zoom;
 	private int yaw;
 
-	private final MapSheet.Records boats = new MapSheet.Records(), stillLines = new MapSheet.Records(), lines = new MapSheet.Records(), dots = new MapSheet.Records(),
+	private final MapSheet.Records boats = new MapSheet.Records(), tiles = new MapSheet.Records(), stillLines = new MapSheet.Records(), lines = new MapSheet.Records(), dots = new MapSheet.Records(),
 		signs = new MapSheet.Records(), words = new MapSheet.Records();
 	private Letters letters;
 	/** Kinds of boats that were without a picture. */
@@ -790,6 +790,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private void collect(WorldView main)
 	{
 		boats.clear();
+		tiles.clear();
 		stillLines.clear();
 		lines.clear();
 		dots.clear();
@@ -815,6 +816,10 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			on(e.getKey());
 			for (Lines l : e.getValue())
 			{
+				for (int i = 0; there && i < l.tiles.length; i += 2)
+				{
+					fill(l.tiles[i], l.tiles[i + 1], l.argb);
+				}
 				for (int i = 0; there && i < l.count * 4; i += 4)
 				{
 					line(stillLines, l.ends[i], l.ends[i + 1], l.ends[i + 2], l.ends[i + 3], l.argb);
@@ -1041,6 +1046,27 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		}
 	}
 
+	@Override
+	public void fill(int x, int y, int argb)
+	{
+		if (there && argb >>> 24 > Network.INVISIBLE)
+		{
+			corner(x, y, argb);
+			corner(x + 1, y, argb);
+			corner(x, y + 1, argb);
+			corner(x, y + 1, argb);
+			corner(x + 1, y, argb);
+			corner(x + 1, y + 1, argb);
+		}
+	}
+
+	private void corner(int x, int y, int argb)
+	{
+		tiles.add(x0 + x * ax + y * bx);
+		tiles.add(y0 + x * ay + y * by);
+		tiles.add(argb);
+	}
+
 	private LocalPoint onMain(LocalPoint at)
 	{
 		if (at == null || at.getWorldView() == WorldView.TOPLEVEL)
@@ -1105,7 +1131,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		try
 		{
 			renderer.still(sheet, pictures);
-			renderer.moving(boats, stillLines, lines, dots, signs, words, letters);
+			renderer.moving(boats, tiles, stillLines, lines, dots, signs, words, letters);
 			renderer.draw(view);
 		}
 		finally
