@@ -639,11 +639,10 @@ final class DetachedMap
 
 	private void restoreVanilla()
 	{
-		final boolean canShow = client.getVarbitValue(VarbitID.MINIMAP_TOGGLE) == 0
-			&& client.getVarbitValue(VarbitID.CUTSCENE_STATUS) != 1;
+		// Asks the game only if there is something to restore: before the first login it has no varbits yet, and throws
 		if (hidVanilla != null)
 		{
-			if (canShow)
+			if (client.getVarbitValue(VarbitID.MINIMAP_TOGGLE) == 0 && client.getVarbitValue(VarbitID.CUTSCENE_STATUS) != 1)
 			{
 				hidVanilla.setHidden(false);
 			}
@@ -654,6 +653,10 @@ final class DetachedMap
 
 	private void restoreVanillaLogout()
 	{
+		if (hidLogoutStone == null && hidLogoutIcon == null)
+		{
+			return;
+		}
 		final boolean canShow = client.getVarbitValue(VarbitID.CUTSCENE_STATUS) != 1;
 		if (hidLogoutStone != null)
 		{
