@@ -70,6 +70,7 @@ RuneLite draws tiles only up to 32 tiles away, GPU Markers all of them.
 **Sharp minimap**, a setting that is on, lets the graphics card draw the whole minimap in the resolution of the screen: ground, paths, water, walls, doors, symbols, icons, dots
 and marks. Straight lines stay straight, paths have no stairs, and nothing wiggles while you walk. The game is spared painting its own, so it is faster too: at a full Grand Exchange 9.0 ms a frame
 instead of 9.9 (107 FPS instead of 101). It works in resizable and fixed modes (with RuneLite's GPU plugin), at sea with boats and their crews, and on a detached minimap (GPU Markers' own or [Compact Orbs](https://github.com/its-cue/compact-orbs)'s), where other plugins cannot show anything.
+With **Classic minimap movement** (off unless you turn it on) it moves in steps of a quarter of a tile, as the game's own does, instead of smoothly.
 The game's own map stays in fixed mode with 117 HD, and while an arrow points to a boat or a boat of a kind not seen so far is near.
 
 There GPU Markers still paints the marks of these plugins into the game's map, with the CPU but without Java's slow drawing. Milliseconds a frame, measured in Ardougne with an FPS limit of 200:

@@ -450,6 +450,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 		{
 			final boolean sharp = on && config.wholeMinimap() && !mapBroken;
 			gpuMap.setEnabled(sharp);
+			gpuMap.setSteps(config.minimapSteps());
 			if (sharp != sharpAdded)
 			{
 				sharpAdded = sharp;

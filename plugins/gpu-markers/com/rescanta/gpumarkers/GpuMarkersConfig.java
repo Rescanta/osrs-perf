@@ -222,6 +222,17 @@ public interface GpuMarkersConfig extends Config
 		return true;
 	}
 
+	@ConfigItem(
+		keyName = "minimapSteps",
+		name = "Classic minimap movement",
+		description = "The sharp minimap moves in steps of a quarter of a tile, as the game's own does, instead of smoothly",
+		position = 18
+	)
+	default boolean minimapSteps()
+	{
+		return false;
+	}
+
 	@Range(min = 25, max = 400)
 	@Units(Units.PERCENT)
 	@ConfigItem(

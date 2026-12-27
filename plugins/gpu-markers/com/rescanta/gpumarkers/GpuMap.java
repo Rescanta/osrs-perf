@@ -72,6 +72,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** From the middle of the largest boat to its end, in tiles. */
 	private static final int BOAT = 7;
 	private static final float FLAG = 0, HINT = 1, WHITE = 2;
+	/** The game's own ground moves by a quarter of a tile at a time. */
+	private static final int STEP = Perspective.LOCAL_TILE_SIZE / 4;
 
 	private final Client client;
 	private final SceneHook hook;
@@ -85,7 +87,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private final MapRenderer.State state = new MapRenderer.State();
 	private final MapRenderer.View view = new MapRenderer.View();
 	private boolean settings = true, broken;
-	private volatile boolean enabled;
+	private volatile boolean enabled, steps;
 
 	/** Between the game's painting of the map and that of its frame there is an empty layer, for clicks on the compass. */
 	final Overlay hole = new Overlay()
@@ -205,6 +207,12 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	void setEnabled(boolean on)
 	{
 		enabled = on;
+	}
+
+	/** Move in steps, as the game's own does, instead of smoothly. */
+	void setSteps(boolean on)
+	{
+		steps = on;
 	}
 
 	void setDetached(DetachedMap detached)
@@ -413,8 +421,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			return;
 		}
-		focusX = middle.getX() / TILE;
-		focusY = middle.getY() / TILE;
+		focusX = stepped(middle.getX(), middle.getX());
+		focusY = stepped(middle.getY(), middle.getY());
 		zoom = (float) client.getMinimapZoom();
 		yaw = client.getCameraYawTarget();
 		read(main);
@@ -877,15 +885,14 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		{
 			sign(flag.getX() / TILE, flag.getY() / TILE, FLAG, 0);
 		}
-		final LocalPoint aboard = me == null || me.getWorldView().isTopLevel() ? null : onMain(me.getLocalLocation());
-		if (aboard == null)
+		if (me != null && !me.getWorldView().isTopLevel() && spot(me.getLocalLocation()))
 		{
-			dot(focusX, focusY, OWN, -1);
+			dot(spotX, spotY, OWN, -1);
+			course();
 		}
 		else
 		{
-			dot(aboard.getX() / TILE, aboard.getY() / TILE, OWN, -1);
-			course();
+			dot(focusX, focusY, OWN, -1);
 		}
 	}
 
@@ -923,8 +930,9 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			{
 				continue;
 			}
-			boats.add(boat.getLocalLocation().getX() / TILE);
-			boats.add(boat.getLocalLocation().getY() / TILE);
+			final LocalPoint at = boat.getLocalLocation();
+			boats.add(stepped(at.getX(), at.getX()));
+			boats.add(stepped(at.getY(), at.getY()));
 			boats.add((float) picture.left);
 			boats.add((float) picture.low);
 			boats.add((float) picture.wide);
@@ -1025,14 +1033,14 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 				break;
 			default:
 		}
-		if (at == null)
+		if (!spot(at))
 		{
 			return;
 		}
-		final float dx = at.getX() / TILE - focusX, dy = at.getY() / TILE - focusY, away = (float) Math.sqrt(dx * dx + dy * dy) * zoom;
+		final float dx = spotX - focusX, dy = spotY - focusY, away = (float) Math.sqrt(dx * dx + dy * dy) * zoom;
 		if (away <= ARROW_FROM)
 		{
-			sign(at.getX() / TILE, at.getY() / TILE, HINT, -Math.PI / 2);
+			sign(spotX, spotY, HINT, -Math.PI / 2);
 		}
 		else if (away < ARROW_UNTIL)
 		{
@@ -1054,8 +1062,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		there = true;
 		if (view != null && !view.isTopLevel())
 		{
-			final WorldView main = client.getTopLevelWorldView();
-			final WorldEntity boat = main == null || main.worldEntities() == null ? null : main.worldEntities().byIndex(view.getId());
+			final WorldEntity boat = boat(view.getId());
 			// Far apart, because the places are rounded
 			final int far = APART * Perspective.LOCAL_TILE_SIZE;
 			final LocalPoint o = boat == null ? null : boat.transformToMainWorld(new LocalPoint(0, 0, view.getId())),
@@ -1064,12 +1071,12 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			there = o != null && a != null && b != null;
 			if (there)
 			{
-				x0 = o.getX() / TILE;
-				y0 = o.getY() / TILE;
-				ax = (a.getX() / TILE - x0) / APART;
-				ay = (a.getY() / TILE - y0) / APART;
-				bx = (b.getX() / TILE - x0) / APART;
-				by = (b.getY() / TILE - y0) / APART;
+				x0 = stepped(o.getX(), boat.getLocalLocation().getX());
+				y0 = stepped(o.getY(), boat.getLocalLocation().getY());
+				ax = (a.getX() - o.getX()) / TILE / APART;
+				ay = (a.getY() - o.getY()) / TILE / APART;
+				bx = (b.getX() - o.getX()) / TILE / APART;
+				by = (b.getY() - o.getY()) / TILE / APART;
 			}
 		}
 	}
@@ -1109,34 +1116,58 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		tiles.add(argb);
 	}
 
-	private LocalPoint onMain(LocalPoint at)
+	private WorldEntity boat(int view)
 	{
-		if (at == null || at.getWorldView() == WorldView.TOPLEVEL)
-		{
-			return at;
-		}
 		final WorldView main = client.getTopLevelWorldView();
-		final WorldEntity boat = main == null || main.worldEntities() == null ? null : main.worldEntities().byIndex(at.getWorldView());
-		return boat == null ? null : boat.transformToMainWorld(at);
+		return main == null || main.worldEntities() == null ? null : main.worldEntities().byIndex(view);
+	}
+
+	/** Where the last thing asked for is drawn, in tiles of the main map. */
+	private float spotX, spotY;
+
+	/**
+	 * False if it is nowhere on the map. With steps, everything goes by the same ones: beside the game's stepping ground its dots,
+	 * which do not, tremble. What is on a boat goes along with that, or the crew would tremble on it.
+	 */
+	private boolean spot(LocalPoint at)
+	{
+		LocalPoint place = at, mover = at;
+		if (at != null && at.getWorldView() != WorldView.TOPLEVEL)
+		{
+			final WorldEntity boat = boat(at.getWorldView());
+			place = boat == null ? null : boat.transformToMainWorld(at);
+			mover = boat == null ? null : boat.getLocalLocation();
+		}
+		if (place == null)
+		{
+			return false;
+		}
+		spotX = stepped(place.getX(), mover.getX());
+		spotY = stepped(place.getY(), mover.getY());
+		return true;
+	}
+
+	/** In tiles, moved back by as much as the mover is past its last step. */
+	private float stepped(int at, int mover)
+	{
+		return (steps ? at - (mover & STEP - 1) : at) / TILE;
 	}
 
 	@Override
 	public void dot(LocalPoint at, int rgb)
 	{
-		final LocalPoint p = onMain(at);
-		if (p != null)
+		if (spot(at))
 		{
-			dot(p.getX() / TILE, p.getY() / TILE, DOT, 0xFF000000 | rgb);
+			dot(spotX, spotY, DOT, 0xFF000000 | rgb);
 		}
 	}
 
 	@Override
 	public void text(LocalPoint at, String text, int rgb)
 	{
-		final LocalPoint p = text == null || text.isEmpty() ? null : onMain(at);
-		if (p != null)
+		if (text != null && !text.isEmpty() && spot(at))
 		{
-			letters.put(words, p.getX() / TILE, p.getY() / TILE, text, rgb);
+			letters.put(words, spotX, spotY, text, rgb);
 		}
 	}
 
