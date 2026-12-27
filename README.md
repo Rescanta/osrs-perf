@@ -35,6 +35,7 @@ The same fight over time, all with the marked tiles:
 They are not on the Plugin Hub and only run in a dev client. GPU Markers and Fast Ground Markers use reflection, which the hub does not allow.
 
 - **GPU Markers** lets the graphics card draw the marks of other plugins, see below.
+- **Dev Plugins** is an icon in the sidebar with all of these and the recorders in one list, to turn them on and off and change their settings.
 - **Fast Ground Markers** takes over the drawing of RuneLite's Ground Markers. Marking, settings, sharing and the minimap stay as they are.
 - **Fewer Chat Redraws** lets the game redraw the chat for a changed filter or color only if one really changed. New messages are not affected.
 - **Clean Chat** is a copy of [ldavid432/chat-cleanup](https://github.com/ldavid432/chat-cleanup) with the patch above.
