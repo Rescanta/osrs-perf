@@ -55,6 +55,7 @@ public class PerfMain
 		plugins.add(com.rescanta.fastmarkers.FastGroundMarkersPlugin.class);
 		plugins.add(com.rescanta.chatredraws.FewerChatRedrawsPlugin.class);
 		plugins.add(com.rescanta.gpumarkers.GpuMarkersPlugin.class);
+		plugins.add(com.rescanta.rendererstop.SafeRendererStopPlugin.class);
 		plugins.add(SceneRecorderPlugin.class);
 		// Lists all of these by itself
 		plugins.add(com.rescanta.devpanel.DevPanelPlugin.class);

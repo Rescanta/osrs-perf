@@ -15,7 +15,7 @@ gradle.rootProject { project ->
 	project.afterEvaluate {
 		project.sourceSets.test.java.srcDir(here)
 		project.sourceSets.test.java.exclude('JfrFrames.java')
-		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws', 'gpu-markers', 'dev-panel'].each {
+		['fast-ground-markers', 'clean-chat', 'fewer-chat-redraws', 'gpu-markers', 'safe-renderer-stop', 'dev-panel'].each {
 			project.sourceSets.test.java.srcDir(new File(here, "../plugins/$it"))
 		}
 		// Shaders

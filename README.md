@@ -32,12 +32,14 @@ The same fight over time, all with the marked tiles:
 
 ## The plugins
 
-They are not on the Plugin Hub and only run in a dev client. GPU Markers and Fast Ground Markers use reflection, which the hub does not allow.
+They are not on the Plugin Hub and only run in a dev client. GPU Markers, Fast Ground Markers and Safe Renderer Stop use reflection, which the hub does not allow.
 
 - **GPU Markers** lets the graphics card draw the marks of other plugins, see below.
 - **Dev Plugins** is an icon in the sidebar with all of these and the recorders in one list, to turn them on and off and change their settings.
 - **Fast Ground Markers** takes over the drawing of RuneLite's Ground Markers. Marking, settings, sharing and the minimap stay as they are.
 - **Fewer Chat Redraws** lets the game redraw the chat for a changed filter or color only if one really changed. New messages are not affected.
+- **Safe Renderer Stop** lets a map finish loading before RuneLite's GPU plugin stops. Otherwise the plugin frees memory the map is still written to, which can
+  crash the client, for example when a login changes to a profile with 117 HD.
 - **Clean Chat** is a copy of [ldavid432/chat-cleanup](https://github.com/ldavid432/chat-cleanup) with the patch above.
 
 ## GPU Markers

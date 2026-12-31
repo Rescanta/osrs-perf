@@ -41,6 +41,8 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
   reflection; if that fails after an update, they open in RuneLite's Configuration tab
 - `plugins/fast-ground-markers/` - takes over the drawing of RuneLite's Ground Markers
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
+- `plugins/safe-renderer-stop/` - puts `LoaderGuard` in place of the GPU plugin's `clientThread`, by reflection. Its `shutDown` then waits for the game's "Map Loader" thread, which writes
+  into the driver's memory, and a load that only begins after the stop is ended (RuneLite would leave that thread waiting forever). 117 HD waits by itself
 - `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips
   the hub version while it is loaded, so updates from the hub do not arrive
 
