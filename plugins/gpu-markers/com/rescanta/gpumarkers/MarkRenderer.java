@@ -99,11 +99,17 @@ public final class MarkRenderer
 		}
 	}
 
+	/** For labels.vert: records of Letters. */
+	private static Batch labelBatch()
+	{
+		return new Batch(Letters.SIZE, 3, 4, 2, 1);
+	}
+
 	/** The marks of the main map or of a boat, and the camera as seen from there. */
 	final class Part
 	{
 		private final Batch still = new Batch(Pieces.SIZE, 3, 3, 3, 3, 3), moving = new Batch(Pieces.SIZE, 3, 3, 3, 3, 3);
-		private final Batch stillLabels = new Batch(Letters.SIZE, 3, 4, 2), movingLabels = new Batch(Letters.SIZE, 3, 4, 2);
+		private final Batch stillLabels = labelBatch(), movingLabels = labelBatch();
 		private final float[] matrix = new float[16];
 		private float cameraX, cameraY, cameraZ;
 

@@ -167,6 +167,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 				new Held(new ItemMarks(client, configManager.getConfig(GroundItemsConfig.class))),
 				new Held(new FishingMarks(client, configManager.getConfig(FishingConfig.class))),
 				new Held(new SailingMarks(client)),
+				new Held(new ToaMarks(client)),
 				new Held(new BelowCharacters())
 			);
 		}

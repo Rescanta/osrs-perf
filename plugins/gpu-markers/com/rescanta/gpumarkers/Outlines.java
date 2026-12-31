@@ -480,6 +480,74 @@ public final class Outlines
 		ontoMap(p, vertices);
 	}
 
+	/** Corners of a whole round clock. */
+	private static final int ROUND = 48;
+
+	/**
+	 * A round clock above everything, on the main map, that faces the camera: as RuneLite's ProgressPieComponent. Radius in pixels of the
+	 * interface, width in pixels of the screen. Part: how much of it is filled, from the top against the clock.
+	 */
+	void clock(float x, float height, float y, float radius, double part, int line, int fill, float width)
+	{
+		final float[] v = matrix;
+		final float dx = x - cameraX, dy = height - cameraY, dz = y - cameraZ, deep = v[3] * dx + v[7] * dy + v[11] * dz;
+		if (deep < 50)
+		{
+			return;
+		}
+		// How far to the right and up in the world is one radius on the screen, there
+		final float right = deep * radius * pixelX / (v[0] * v[0] + v[4] * v[4] + v[8] * v[8]), up = deep * radius * pixelY / (v[1] * v[1] + v[5] * v[5] + v[9] * v[9]);
+		if (placed.length < (ROUND + 1) * 3)
+		{
+			placed = new float[(ROUND + 1) * 3];
+		}
+		if (fill >>> 24 > Network.INVISIBLE && part > 0)
+		{
+			final int n = (int) Math.ceil(Math.min(1, part) * ROUND);
+			clockPoint(0, x, height, y, 0, 0);
+			for (int i = 0; i <= n; i++)
+			{
+				final double angle = 2 * Math.PI * Math.min(1, part) * i / n;
+				clockPoint(1, x, height, y, (float) -Math.sin(angle) * right, (float) Math.cos(angle) * up);
+				System.arraycopy(points[1], 0, placed, i * 3, 3);
+			}
+			for (int i = 0; i < n; i += 2)
+			{
+				point(1, i);
+				point(2, i + 1);
+				point(3, Math.min(i + 2, n));
+				above.fill(points[1], points[0], points[2], points[3], fill);
+			}
+		}
+		if (line >>> 24 > Network.INVISIBLE && width > 0)
+		{
+			for (int i = 0; i < ROUND; i++)
+			{
+				final double angle = 2 * Math.PI * i / ROUND;
+				clockPoint(1, x, height, y, (float) -Math.sin(angle) * right, (float) Math.cos(angle) * up);
+				System.arraycopy(points[1], 0, placed, i * 3, 3);
+			}
+			final float half = width / 2;
+			for (int i = 0; i < ROUND; i++)
+			{
+				point(0, i);
+				point(1, (i + 1) % ROUND);
+				point(2, (i + ROUND - 1) % ROUND);
+				point(3, (i + 2) % ROUND);
+				above.half(points[0], points[1], points[2], points[3], true, half, half, half, line);
+				above.half(points[0], points[1], points[2], points[3], false, half, half, half, line);
+			}
+		}
+	}
+
+	private void clockPoint(int which, float x, float height, float y, float right, float up)
+	{
+		final float[] v = matrix;
+		points[which][0] = x + v[0] * right + v[1] * up;
+		points[which][1] = height + v[4] * right + v[5] * up;
+		points[which][2] = y + v[8] * right + v[9] * up;
+	}
+
 	/** A closed line above everything, on the main map: four corners as x, height, y. */
 	void above(float[][] c, int argb, float width)
 	{

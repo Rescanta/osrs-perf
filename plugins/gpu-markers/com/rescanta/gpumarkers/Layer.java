@@ -87,6 +87,12 @@ public final class Layer
 	/** Right and higher: moved on the screen, in pixels of the font. */
 	void label(int plane, float x, float y, int up, String text, int rgb, Letters.Behind behind, int right, int higher)
 	{
+		label(plane, x, y, up, text, rgb | 0xFF000000, behind, right, higher, 1);
+	}
+
+	/** Size: 1 is that of the font. As see-through as its colour, unlike the others. */
+	void label(int plane, float x, float y, int up, String text, int argb, Letters.Behind behind, int right, int higher, float size)
+	{
 		final int sceneX = (int) Math.floor(x / TILE), sceneY = (int) Math.floor(y / TILE);
 		if (text == null || text.isEmpty() || !ground.has(sceneX, sceneY))
 		{
@@ -100,7 +106,7 @@ public final class Layer
 			labels = more;
 			labelsView = labels.duplicate().order(ByteOrder.nativeOrder());
 		}
-		Letters.put(labels, x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, letters.place(text, behind), rgb, right, higher);
+		Letters.put(labels, x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, letters.place(text, behind), argb, right, higher, size);
 	}
 
 	/** Where a text in the middle of its place ends, in pixels of the font to the right of it. */
@@ -124,13 +130,18 @@ public final class Layer
 	/** Text that changes all the time, letter by letter: every one is drawn only once. From is where it begins. */
 	void digits(int plane, float x, float y, int up, String text, int rgb, Letters.Behind behind, int from, int higher)
 	{
+		digits(plane, x, y, up, text, rgb | 0xFF000000, behind, from, higher, 1);
+	}
+
+	void digits(int plane, float x, float y, int up, String text, int argb, Letters.Behind behind, int from, int higher, float size)
+	{
 		for (int i = 0; i < text.length(); i++)
 		{
 			final String letter = letter(text.charAt(i));
 			final int wide = letters.width(letter);
 			if (text.charAt(i) != ' ')
 			{
-				label(plane, x, y, up, letter, rgb, behind, from + wide / 2, higher);
+				label(plane, x, y, up, letter, argb, behind, from + wide / 2, higher, size);
 			}
 			from += wide;
 		}
@@ -310,7 +321,7 @@ public final class Layer
 
 	private int wayPlane, wayPoints;
 
-	/** A line from point to point: startWay(), way() for each and endWay(), or endRound() to close it. */
+	/** A line from point to point: startWay(), way() for each and endWay(), or endRound() to close it, or fillWay(). */
 	void startWay(int plane)
 	{
 		wayPlane = plane;
@@ -355,6 +366,27 @@ public final class Layer
 		if (line >>> 24 > Network.INVISIBLE && width > 0 && wayPoints > 2)
 		{
 			closed(wayPoints, line, width);
+		}
+	}
+
+	/** Fills it instead. Without dents, in either direction. */
+	void fillWay(int argb)
+	{
+		if (argb >>> 24 <= Network.INVISIBLE)
+		{
+			return;
+		}
+		for (int i = 0; i < wayPoints; i++)
+		{
+			if (around[i][1] == NOWHERE)
+			{
+				return;
+			}
+		}
+		// Two triangles a piece, all from the first point
+		for (int i = 1; i < wayPoints - 1; i += 2)
+		{
+			pieces.fill(around[i], around[0], around[i + 1], around[Math.min(i + 2, wayPoints - 1)], argb);
 		}
 	}
 

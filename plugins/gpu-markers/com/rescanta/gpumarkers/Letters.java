@@ -9,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.runelite.client.ui.FontManager;
 
 /**
  * Every text, drawn once into one picture for the graphics card. Two bytes a pixel: the text and its shadow.
@@ -25,7 +26,11 @@ final class Letters
 		SHADOW(1, 1),
 		LONG_SHADOW(1, 1, 2, 2),
 		OUTLINE(0, 1, 1, 2, 0, -1, 1, 0, 2, 1, -1, 0, 1, 1),
-		THIN_OUTLINE(0, 1, 0, -1, 1, 0, -1, 0);
+		THIN_OUTLINE(0, 1, 0, -1, 1, 0, -1, 0),
+		/** On all sides, corners too. */
+		AROUND(-1, -1, 0, -1, 1, -1, -1, 0, 1, 0, -1, 1, 0, 1, 1, 1),
+		/** The same with bold letters. For whole texts: their width is not that of the font. */
+		BOLD_AROUND(-1, -1, 0, -1, 1, -1, -1, 0, 1, 0, -1, 1, 0, 1, 1, 1);
 
 		private final int[] offsets;
 
@@ -42,8 +47,9 @@ final class Letters
 	}
 
 	private final Font font;
-	private final List<Map<String, Place>> places = List.of(new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>());
-	private final FontMetrics metrics;
+	/** By Behind. */
+	private final List<Map<String, Place>> places = List.of(new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>());
+	private final FontMetrics metrics, boldMetrics;
 	private ByteBuffer pixels = ByteBuffer.allocateDirect(WIDTH * 128 * 2);
 	private int height = 128;
 	private int rowX, rowY, rowHeight;
@@ -55,6 +61,7 @@ final class Letters
 		this.font = font;
 		final Graphics2D g = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).createGraphics();
 		metrics = g.getFontMetrics(font);
+		boldMetrics = g.getFontMetrics(FontManager.getRunescapeBoldFont());
 		g.dispose();
 	}
 
@@ -92,6 +99,7 @@ final class Letters
 
 	private Place draw(String text, Behind behind)
 	{
+		final FontMetrics metrics = behind == Behind.BOLD_AROUND ? boldMetrics : this.metrics;
 		final int wide = metrics.stringWidth(text);
 		final Place p = new Place();
 		// Room for what is behind it (+2 max shadow/outline offset) and a 1 px empty gutter on all sides
@@ -124,7 +132,7 @@ final class Letters
 
 		final BufferedImage image = new BufferedImage(p.width, p.height, BufferedImage.TYPE_INT_ARGB);
 		final Graphics2D g = image.createGraphics();
-		g.setFont(font);
+		g.setFont(metrics.getFont());
 		g.setColor(Color.WHITE);
 		g.drawString(text, 2, metrics.getAscent() + 2);
 		g.dispose();
@@ -205,15 +213,15 @@ final class Letters
 		to.add(rgb | 0xFF000000);
 	}
 
-	/** Record for the graphics card: place in the world, box around it, place in the picture, colour. */
-	static final int SIZE = 40;
+	/** Record for the graphics card: place in the world, box around it, place in the picture, size, colour. */
+	static final int SIZE = 44;
 
-	/** Right and higher: moved on the screen, in pixels of the font. */
-	static void put(ByteBuffer to, float x, float height, float y, Place p, int rgb, int right, int higher)
+	/** Right and higher: moved on the screen, in pixels of the font. Size: 1 is that of the font. */
+	static void put(ByteBuffer to, float x, float height, float y, Place p, int argb, int right, int higher, float size)
 	{
 		to.putFloat(x).putFloat(height).putFloat(y);
 		to.putFloat(p.left + right).putFloat(p.top - higher).putFloat(p.width).putFloat(p.height);
-		to.putFloat(p.x).putFloat(p.y);
-		to.putInt(rgb | 0xFF000000);
+		to.putFloat(p.x).putFloat(p.y).putFloat(size);
+		to.putInt(argb);
 	}
 }
