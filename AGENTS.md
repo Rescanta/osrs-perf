@@ -22,6 +22,7 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
 - `scripts/report.py`, `scripts/JfrFrames.java` - the report; `--help` lists the thresholds
 - `scripts/other-clients/` - HDOS and the official client, measured from outside: `launch.sh` opens [Bolt](https://codeberg.org/Adamcake/Bolt), which starts both, `measured.sh` is its launch command and puts
   MangoHud in front, `watch.py` samples the threads, `compare.py` sets recordings of all clients side by side (`compare.py --list`). MangoHud and our recorder count the same frames, checked in one client
+- `scripts/hidden-display.sh` - an X display nobody sees, with the real graphics card
 - `scripts/plugins.sh`, `PluginSwitch.java` - turn plugins on or off in the running dev client. `Name=on|off` is saved like a click in the
   plugin list; `--only` and `--stop` are not saved, and `--restore` undoes them
 - `scripts/reload.sh`, `Reload.java` - puts a new build of one of our plugins into the running dev client, without a restart. After GPU Markers reload the Scene Recorder too, or it
@@ -103,7 +104,7 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
 
 Start `Xvfb :77 -screen 0 1280x900x24` and run the client with `DISPLAY=:77 WAYLAND_DISPLAY=`, `ALSA_CONFIG_PATH=/dev/null` (or it plays the
 login music out loud), and `-Duser.home=<tmp>/home -Dperf.dir=<tmp>/rec`. It reaches the login screen in about 10 s, rendering in
-software. Building rewrites the class files a running client uses: with one open, build in a copy of doommetrics.
+software. `scripts/hidden-display.sh` renders with the card. Building rewrites the class files a running client uses: with one open, build in a copy of doommetrics.
 
 ## RuneLite source
 
