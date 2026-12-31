@@ -46,7 +46,7 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
 - `plugins/fewer-chat-redraws/` - stops the needless chat redraw on weapon switches
 - `plugins/safe-renderer-stop/` - puts `LoaderGuard` in place of the GPU plugin's `clientThread`, by reflection. Its `shutDown` then waits for the game's "Map Loader" thread, which writes
   into the driver's memory, and a load that only begins after the stop is ended (RuneLite would leave that thread waiting forever). 117 HD waits by itself
-- `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch`. RuneLite skips
+- `plugins/clean-chat/` - [Clean Chat](https://github.com/ldavid432/chat-cleanup) 56ca256 with `patches/clean-chat-faster-redraw.patch` and, on top of it, `patches/clean-chat-lost-messages.patch`. RuneLite skips
   the hub version while it is loaded, so updates from the hub do not arrive
 
 ## A recording
@@ -92,6 +92,8 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
 - NVIDIA runs the fragment shader 4 times a pixel at 16x antialiasing and halves `dFdx`: never take a line's width from `fwidth`.
 - When the game fades the screen, the GPU plugin lays that colour over the scene but not over the interface. What we draw into the scene in place of something in the interface, such as
   the minimap, has to be drawn after it: `GpuMap.fading`.
+- Under the "Click here to play" screen the chatbox sits in a place of 1x1 and its messages have a height of -50. Script 924 (it calls 113) gives them their size, script 84 only draws the text.
+  `Widget.isHidden()` is also true when a parent is hidden, such as the chat under a dialogue: for one line use `isSelfHidden()`.
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,
   and can stop RuneLite's own classes there from loading. Use reflection for package-private things.
 - Jagex's classes are obfuscated and their names change with each game update.

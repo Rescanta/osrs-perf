@@ -40,7 +40,8 @@ They are not on the Plugin Hub and only run in a dev client. GPU Markers, Fast G
 - **Fewer Chat Redraws** lets the game redraw the chat for a changed filter or color only if one really changed. New messages are not affected.
 - **Safe Renderer Stop** lets a map finish loading before RuneLite's GPU plugin stops. Otherwise the plugin frees memory the map is still written to, which can
   crash the client, for example when a login changes to a profile with 117 HD.
-- **Clean Chat** is a copy of [ldavid432/chat-cleanup](https://github.com/ldavid432/chat-cleanup) with the patch above.
+- **Clean Chat** is a copy of [ldavid432/chat-cleanup](https://github.com/ldavid432/chat-cleanup) with the patch above, and [one](patches/clean-chat-lost-messages.patch) for messages that
+  ended up out of view after a login or a dialogue.
 
 ## GPU Markers
 

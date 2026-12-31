@@ -88,7 +88,7 @@ public class ChatWidgetGroup
 		this(channel, name, message, clickBox, unused, channelMatch, channelMatch != null ? channelMatch.getChannel() : null);
 		this.rank = rank;
 		x = Stream.of(channel, message, name, rank)
-			.filter(widget -> widget != null && !widget.isHidden())
+			.filter(widget -> widget != null && !widget.isSelfHidden())
 			.map(Widget::getOriginalX)
 			.reduce(Integer::min)
 			.orElseGet(() -> Objects.requireNonNullElse(channel, message).getOriginalX());
@@ -513,7 +513,7 @@ public class ChatWidgetGroup
 		ChatChannel.ChannelMatch match = null;
 		List<Widget> unused = new ArrayList<>();
 
-		if (!widget2.isHidden())
+		if (!widget2.isSelfHidden())
 		{
 			channel = widget2;
 			message = widget1;
@@ -524,7 +524,7 @@ public class ChatWidgetGroup
 				// TODO: Do we need to error here?
 			}
 
-			if (!widget3.isHidden())
+			if (!widget3.isSelfHidden())
 			{
 				rank = widget3;
 			}
@@ -532,7 +532,7 @@ public class ChatWidgetGroup
 			{
 				unused.add(widget3);
 			}
-			if (!widget0.isHidden())
+			if (!widget0.isSelfHidden())
 			{
 				name = widget0;
 			}
@@ -546,7 +546,7 @@ public class ChatWidgetGroup
 			unused.add(widget2);
 			unused.add(widget3);
 
-			if (widget1.isHidden())
+			if (widget1.isSelfHidden())
 			{
 				message = widget0;
 				unused.add(widget1);
@@ -586,7 +586,7 @@ public class ChatWidgetGroup
 		unused.add(widget2);
 		unused.add(widget3);
 
-		if (widget1.isHidden())
+		if (widget1.isSelfHidden())
 		{
 			message = widget0;
 			unused.add(widget1);

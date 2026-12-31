@@ -52,7 +52,7 @@ public class PrivateMessageEditor
 			Widget[] clickBoxWidgets = pmBox.getStaticChildren().clone();
 
 			chatWidgetGroups = Stream.iterate(0, i -> i < chatWidgets.length, i -> i + 4)
-				.filter(i -> !chatWidgets[i].isHidden() || !chatWidgets[i + 1].isHidden())
+				.filter(i -> !chatWidgets[i].isSelfHidden() || !chatWidgets[i + 1].isSelfHidden())
 				.map(i -> ChatWidgetGroup.fromPmBox(
 					chatWidgets[i],
 					chatWidgets[i + 1],

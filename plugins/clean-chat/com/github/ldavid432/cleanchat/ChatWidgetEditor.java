@@ -170,7 +170,8 @@ public class ChatWidgetEditor
 					i -> i < chatWidgets.length,
 					i -> i + 4
 				)
-				.filter(i -> !chatWidgets[i].isHidden() || !chatWidgets[i + 1].isHidden() || !chatWidgets[i + 2].isHidden() || !chatWidgets[i + 3].isHidden())
+				// Only the line itself: under a dialogue the whole chatbox is hidden, with all its messages still in it
+				.filter(i -> !chatWidgets[i].isSelfHidden() || !chatWidgets[i + 1].isSelfHidden() || !chatWidgets[i + 2].isSelfHidden() || !chatWidgets[i + 3].isSelfHidden())
 				.map(i -> ChatWidgetGroup.fromChatbox(
 					chatWidgets[i],
 					chatWidgets[i + 1],
@@ -278,8 +279,9 @@ public class ChatWidgetEditor
 			// Replacing this script with Java allows us to avoid a clientThread.invokeLater as well as adjust the logic since we are modifying the true scroll height
 			scrollbar_resize(chatbox);
 
-			// Store this since rebuildchatbox changes the scroll position before we can
-			lastScrollDiff = chatbox.getScrollHeight() - chatbox.getScrollY();
+			// Store this since rebuildchatbox changes the scroll position before we can.
+			//  Without a height yet (first login) there is no position to restore, it would hide messages later on
+			lastScrollDiff = chatbox.getHeight() > 0 ? chatbox.getScrollHeight() - chatbox.getScrollY() : -1;
 		}
 		else
 		{
@@ -335,7 +337,8 @@ public class ChatWidgetEditor
 		if (lastChatTab != ChatTab.CLOSED.getValue() && lastScrollDiff != -1)
 		{
 			// Custom logic to restore our scroll values since rebuildchatbox will override them
-			int2 = max(scrollArea.getScrollHeight() - lastScrollDiff, 0);
+			//  but never past the last message
+			int2 = max(scrollArea.getScrollHeight() - max(lastScrollDiff, scrollArea.getHeight()), 0);
 		}
 		else if (scrollArea.getHeight() < 0)
 		{
