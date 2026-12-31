@@ -238,7 +238,8 @@ public interface GpuMarkersConfig extends Config
 	@ConfigItem(
 		keyName = "width",
 		name = "Line width",
-		description = "Of the width set in each plugin, in pixels of the screen. Lines drawn before Stretched Mode enlarged them were wider",
+		description = "Times the width set in each plugin, in pixels of the screen: at 100% a 1.5 there is 1.5 pixels here."
+			+ " Without GPU Markers, Stretched Mode enlarges the lines too",
 		position = 20
 	)
 	default int width()

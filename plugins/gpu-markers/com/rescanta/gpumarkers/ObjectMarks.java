@@ -142,7 +142,8 @@ final class ObjectMarks extends Takeover
 			}
 			if ((f & OUTLINE) != 0)
 			{
-				look.outline(line(o), (int) width * scale, feather);
+				// RuneLite cuts this to whole pixels, and tiles to 2 at most
+				look.outline(line(o), width * scale, feather);
 			}
 			if ((f & CLICKBOX) != 0)
 			{
@@ -167,7 +168,7 @@ final class ObjectMarks extends Takeover
 			final boolean large = object instanceof GameObject;
 			final int line = line(o);
 			to.area(object.getPlane(), at.getX(), at.getY(), large ? ((GameObject) object).sizeX() : 1, large ? ((GameObject) object).sizeY() : 1,
-				line, fill(o, faint(line)), Math.min(width, 2) * scale, Layer.Style.WHOLE);
+				line, fill(o, faint(line)), width * scale, Layer.Style.WHOLE);
 		}
 	}
 }
