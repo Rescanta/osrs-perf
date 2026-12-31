@@ -20,6 +20,8 @@ matter more than average FPS. The limit is the CPU, more exactly RuneLite's clie
 - `scripts/com/rescanta/perf/PerfRecorderPlugin.java` - one record per drawn frame
 - `scripts/sample-load.py` - once a second, CPU by control group, clocks, heat and GPU. Needs the client in a systemd unit
 - `scripts/report.py`, `scripts/JfrFrames.java` - the report; `--help` lists the thresholds
+- `scripts/other-clients/` - HDOS and the official client, measured from outside: `launch.sh` opens [Bolt](https://codeberg.org/Adamcake/Bolt), which starts both, `measured.sh` is its launch command and puts
+  MangoHud in front, `watch.py` samples the threads, `compare.py` sets recordings of all clients side by side (`compare.py --list`). MangoHud and our recorder count the same frames, checked in one client
 - `scripts/plugins.sh`, `PluginSwitch.java` - turn plugins on or off in the running dev client. `Name=on|off` is saved like a click in the
   plugin list; `--only` and `--stop` are not saved, and `--restore` undoes them
 - `scripts/reload.sh`, `Reload.java` - puts a new build of one of our plugins into the running dev client, without a restart. After GPU Markers reload the Scene Recorder too, or it
@@ -92,6 +94,10 @@ Ticks in `events.csv` match the tick numbers in the logs of doommetrics.
 - The client jar is signed: a class of ours in one of RuneLite's packages throws a SecurityException,
   and can stop RuneLite's own classes there from loading. Use reflection for package-private things.
 - Jagex's classes are obfuscated and their names change with each game update.
+- HDOS has the login session in its command line and writes it to `launcher.log`: never print or keep either. `sample-load.py` takes it out of `link-drop-*.txt`.
+- The official client draws with OpenGL. Wine 11 opens that through EGL, which ends up on the Intel graphics of a laptop: `measured.sh` switches Wine to GLX. `compare.py` shows the card in the row "drawn by".
+- MangoHud 0.8.4 never starts its log with `no_display`. An overlay with `alpha=0` does.
+- HDOS runs at the screen's refresh rate and we found no VSync setting in it: `measured.sh` turns it off with MangoHud's `gl_vsync=0`. `__GL_SYNC_TO_VBLANK=0` does nothing when a program asks for VSync itself.
 
 ## Testing without your profile
 

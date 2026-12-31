@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Once a second, write what else the machine was doing: load.csv next to the frames.
 
-  sample-load.py <perf-dir> <client unit>
+  sample-load.py <perf-dir> <client unit>       a service, or a scope with .scope at the end
 
 CPU figures are in cores (1.0 = one logical CPU busy) and come from cgroup counters, so
 short-lived compiler processes count too. t3 is everything T3 Code and its agents run. gpu_link is the
@@ -10,15 +10,16 @@ Stops when the client's unit is gone.
 
 Now and then the link stays down while the card is working, which halves the FPS until the client is
 restarted. Then a desktop notification says so, and link-drop-<time>.txt gets what was running in the 90 seconds
-before. That file has command lines and the system log in it: do not share it unread.
+before. That file has command lines and the system log in it: do not share it unread. HDOS has the login session in its
+command line, that is left out.
 """
-import collections, glob, os, subprocess, sys, threading, time
+import collections, glob, os, re, subprocess, sys, threading, time
 
 out_dir, unit = sys.argv[1:3]
 uid = os.getuid()
 USER = f'/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service'
 APP = USER + '/app.slice'
-CLIENT = f'{APP}/{unit}.service'
+CLIENT = f'{APP}/{unit}' if unit.endswith('.scope') else f'{APP}/{unit}.service'
 SERVICES = '/sys/fs/cgroup/system.slice/*/'
 HZ = os.sysconf('SC_CLK_TCK')
 gpu = ['', '', '', '', '']
@@ -120,6 +121,7 @@ def output(*cmd):
         out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=20).stdout
     except (OSError, subprocess.SubprocessError) as e:
         out = f'{e}\n'
+    out = re.sub(r'(JX_\w+=)\S+', r'\1(left out)', out)
     return f'\n== {" ".join(cmd)}\n' + ''.join(line[:240] + '\n' for line in out.splitlines())
 
 
