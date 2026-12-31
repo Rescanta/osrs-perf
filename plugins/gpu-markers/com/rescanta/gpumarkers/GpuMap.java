@@ -943,6 +943,11 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			boats.add((float) ((boat.getOrientation() - 1024) * Math.PI / 1024));
 
 			final WorldView view = boat.getWorldView();
+			// Right after a world hop a boat can be there before its own small map is
+			if (view == null || view.getScene() == null)
+			{
+				continue;
+			}
 			final int item = tint(looks, ITEM);
 			final Tile[][] tiles = view.getScene().getTiles()[view.getPlane()];
 			for (int x = 0; x < tiles.length; x++)
