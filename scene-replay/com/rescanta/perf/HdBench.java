@@ -79,6 +79,13 @@ public final class HdBench
 			call(renderState, "apply");
 		}
 
+		/** 117 HD binds the vertex array it remembers again before each list, so it has to be the one that is bound. */
+		void remember() throws Exception
+		{
+			call(GpuInside.get(renderState, "vao"), "setVao", glGetInteger(GL_VERTEX_ARRAY_BINDING));
+			call(renderState, "apply");
+		}
+
 		void run() throws Exception
 		{
 			call(list, "execute", renderState);
@@ -284,6 +291,7 @@ public final class HdBench
 					System.arraycopy(v, 0, target, 1, 4);
 					fake.before(fbo, v);
 					glDisable(GL_BLEND);
+					fake.remember();
 					seen[0] = state();
 					call(list, "execute", renderState);
 					call(renderState, "apply");
@@ -300,6 +308,7 @@ public final class HdBench
 			glEnable(GL_DEPTH_TEST);
 			glViewport(target[1], target[2], target[3], target[4]);
 			GpuInside.call(scenes, "last", bench.scene);
+			fake.remember();
 			seen[2] = state();
 			ImageIO.write(bench.picture(), "png", out.resolve("before-water.png").toFile());
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target[0]);

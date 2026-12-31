@@ -1,10 +1,13 @@
 package com.rescanta.gpumarkers;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Stroke;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -504,6 +507,12 @@ public final class Minimap extends MapPainter
 				w = snapped;
 			}
 		}
+		trace(w, x0, y0, x1, y1);
+	}
+
+	/** In pixels of the map. */
+	private void trace(Way w, float x0, float y0, float x1, float y1)
+	{
 		// Along the longer direction (a) pixel by pixel, and across it (b) those that are close enough
 		final boolean flat = w.flat, up = flat ? x0 < x1 : y0 < y1;
 		final float lowA = up ? flat ? x0 : y0 : flat ? x1 : y1, highA = up ? flat ? x1 : y1 : flat ? x0 : y0;
@@ -658,7 +667,20 @@ public final class Minimap extends MapPainter
 		}
 	}
 
+	/** In pixels of the interface: so far from the middle an arrow is above its place, else at the edge with its point there. */
+	private static final int ARROW_FROM = 65, TOWARDS_AT = 73;
+	/** Of a line: how long its head is, and how wide to each side; its lines add half their width. */
+	private static final float HEAD = 5.5f, HEAD_WIDE = 2.5f;
+
 	private int spotX, spotY;
+
+	/** Where something on a boat is on the main map, or null. */
+	private LocalPoint main(LocalPoint at)
+	{
+		final WorldView top = client == null ? null : client.getTopLevelWorldView();
+		final WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(at.getWorldView());
+		return boat == null || boat.isHiddenForOverlap() ? null : boat.transformToMainWorld(at);
+	}
 
 	/** Where the game has its dot for something at this place, to the pixel. False if it is too far away. */
 	private boolean spot(LocalPoint at)
@@ -669,9 +691,7 @@ public final class Minimap extends MapPainter
 		}
 		if (at.getWorldView() != WorldView.TOPLEVEL)
 		{
-			final WorldView top = client == null ? null : client.getTopLevelWorldView();
-			final WorldEntity boat = top == null || top.worldEntities() == null ? null : top.worldEntities().byIndex(at.getWorldView());
-			at = boat == null || boat.isHiddenForOverlap() ? null : boat.transformToMainWorld(at);
+			at = main(at);
 			if (at == null)
 			{
 				return false;
@@ -740,5 +760,99 @@ public final class Minimap extends MapPainter
 		}
 		stamp(s, spotX + 1, spotY + 1, 0xFF000000);
 		stamp(s, spotX, spotY, rgb | 0xFF000000);
+	}
+
+	/** From the middle of the map, as spot() has it, for what is further away too. */
+	private double awayX, awayY;
+
+	private boolean away(LocalPoint at)
+	{
+		final LocalPoint there = at == null || at.getWorldView() == WorldView.TOPLEVEL ? at : main(at);
+		if (there == null)
+		{
+			return false;
+		}
+		final double dx = (there.getX() - focusX) * zoom / 65536, dy = (there.getY() - focusY) * zoom / 65536;
+		awayX = cos * dx + sin * dy;
+		awayY = sin * dx - cos * dy;
+		return true;
+	}
+
+	@Override
+	void way(LocalPoint from, LocalPoint to, int argb)
+	{
+		if (argb >>> 24 <= Network.INVISIBLE || !away(from))
+		{
+			return;
+		}
+		final float x0 = (float) awayX + wide / 2 + 0.5f, y0 = (float) awayY + high / 2 + 0.5f;
+		if (!away(to))
+		{
+			return;
+		}
+		final float x1 = (float) awayX + wide / 2 + 0.5f, y1 = (float) awayY + high / 2 + 0.5f, far = (float) Math.hypot(x1 - x0, y1 - y0);
+		if (far > 0)
+		{
+			final float dx = (x1 - x0) / far, dy = (y1 - y0) / far;
+			slanted(x0, y0, x1, y1);
+			final float bx = x1 - dx * HEAD, by = y1 - dy * HEAD;
+			// Close enough together to fill it
+			for (float side = -HEAD_WIDE; side <= HEAD_WIDE; side += HEAD_WIDE / 2)
+			{
+				slanted(x1, y1, bx - dy * side, by + dx * side);
+			}
+			slanted(bx - dy * HEAD_WIDE, by + dx * HEAD_WIDE, bx + dy * HEAD_WIDE, by - dx * HEAD_WIDE);
+			paint(argb);
+		}
+	}
+
+	private void slanted(float x0, float y0, float x1, float y1)
+	{
+		snapped.set(x1 - x0, y1 - y0);
+		trace(snapped, x0, y0, x1, y1);
+	}
+
+	@Override
+	boolean reaches(LocalPoint at)
+	{
+		return away(at) && Math.hypot(awayX, awayY) <= ARROW_FROM;
+	}
+
+	@Override
+	void arrow(LocalPoint at, int argb)
+	{
+		if (away(at))
+		{
+			arrow(awayX, awayY, Math.PI / 2, argb);
+		}
+	}
+
+	@Override
+	void towards(LocalPoint at, int argb)
+	{
+		if (away(at) && (awayX != 0 || awayY != 0))
+		{
+			final double part = TOWARDS_AT / Math.hypot(awayX, awayY);
+			arrow(awayX * part, awayY * part, Math.atan2(awayY, awayX), argb);
+		}
+	}
+
+	/** Its tip from the middle of the map, and where it points to. */
+	private void arrow(double x, double y, double angle, int argb)
+	{
+		final AffineTransform before = graphics.getTransform();
+		final Stroke stroke = graphics.getStroke();
+		graphics.translate(left + wide / 2 + x, top + high / 2 + y);
+		graphics.rotate(angle);
+		graphics.setColor(Color.BLACK);
+		graphics.setStroke(new BasicStroke(6));
+		graphics.drawLine(-18, 0, -8, 0);
+		graphics.fillPolygon(new int[]{0, -11, -11}, new int[]{0, 8, -8}, 3);
+		graphics.setColor(new Color(argb, true));
+		graphics.setStroke(new BasicStroke(3));
+		graphics.drawLine(-18, 0, -8, 0);
+		graphics.fillPolygon(new int[]{-2, -9, -9}, new int[]{0, 6, -6}, 3);
+		graphics.setStroke(stroke);
+		graphics.setTransform(before);
 	}
 }

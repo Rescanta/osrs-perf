@@ -1,5 +1,6 @@
 package com.rescanta.gpumarkers;
 
+import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -28,9 +29,11 @@ public final class Layer
 	private Ground ground;
 	private WorldView view;
 	private Letters letters;
+	private Icons icons;
 	private float distanceX, distanceY, distance = Float.MAX_VALUE;
 
 	final Pieces pieces = new Pieces();
+	final Signs signs = new Signs();
 	private ByteBuffer labels = ByteBuffer.allocateDirect(16 * Letters.SIZE).order(ByteOrder.nativeOrder());
 	private ByteBuffer labelsView = labels.duplicate().order(ByteOrder.nativeOrder());
 
@@ -44,15 +47,17 @@ public final class Layer
 		return new float[count][3];
 	}
 
-	void start(Ground ground, WorldView view, Letters letters, float x, float y, float distance)
+	void start(Ground ground, WorldView view, Letters letters, Icons icons, float x, float y, float distance)
 	{
 		this.ground = ground;
 		this.view = view;
 		this.letters = letters;
+		this.icons = icons;
 		distanceX = x;
 		distanceY = y;
 		this.distance = distance;
 		pieces.clear();
+		signs.clear();
 		labels.clear();
 	}
 
@@ -107,6 +112,26 @@ public final class Layer
 			labelsView = labels.duplicate().order(ByteOrder.nativeOrder());
 		}
 		Letters.put(labels, x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, letters.place(text, behind), argb, right, higher, size);
+	}
+
+	/** A picture with its middle so far above the ground, below the labels. */
+	public void picture(int plane, float x, float y, int up, BufferedImage image)
+	{
+		final int sceneX = (int) Math.floor(x / TILE), sceneY = (int) Math.floor(y / TILE);
+		if (image != null && ground.has(sceneX, sceneY))
+		{
+			signs.picture(x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, icons.place(image), -(image.getWidth() / 2), -(image.getHeight() / 2));
+		}
+	}
+
+	/** An arrow that points down to so far above the ground, below the labels. */
+	public void pointer(int plane, float x, float y, int up, int argb)
+	{
+		final int sceneX = (int) Math.floor(x / TILE), sceneY = (int) Math.floor(y / TILE);
+		if (ground.has(sceneX, sceneY))
+		{
+			signs.arrow(x, ground.height(ground.level(plane, sceneX, sceneY), x, y) - up, y, 0, argb);
+		}
 	}
 
 	/** Where a text in the middle of its place ends, in pixels of the font to the right of it. */
@@ -203,24 +228,7 @@ public final class Layer
 		// Fast path for a single grid-aligned tile (true tiles, tile indicators, items, traps, fishing spots)
 		if (tilesX == 1 && tilesY == 1 && style == Style.WHOLE && x - halfX == sceneX * TILE && y - halfY == sceneY * TILE)
 		{
-			final float wx = sceneX * TILE, ex = wx + TILE, sy = sceneY * TILE, ny = sy + TILE;
-			final float[] sw = around[0], se = around[1], ne = around[2], nw = around[3];
-			sw[0] = wx; sw[1] = ground.height(level, sceneX, sceneY);         sw[2] = sy;
-			se[0] = ex; se[1] = ground.height(level, sceneX + 1, sceneY);     se[2] = sy;
-			ne[0] = ex; ne[1] = ground.height(level, sceneX + 1, sceneY + 1); ne[2] = ny;
-			nw[0] = wx; nw[1] = ground.height(level, sceneX, sceneY + 1);     nw[2] = ny;
-			if (fill >>> 24 > Network.INVISIBLE)
-			{
-				pieces.fill(sw, se, nw, ne, fill);
-			}
-			if (line >>> 24 > Network.INVISIBLE && width > 0)
-			{
-				final float half = width / 2;
-				segment(sw, se, nw, ne, half, half, half, line);
-				segment(se, ne, sw, nw, half, half, half, line);
-				segment(ne, nw, se, sw, half, half, half, line);
-				segment(nw, sw, ne, se, half, half, half, line);
-			}
+			tile(level, sceneX, sceneY, 0, line, fill, width);
 			return;
 		}
 		int nx = cuts(x - halfX, x + halfX, xs(Math.max(tilesX, tilesY))), ny = cuts(y - halfY, y + halfY, ys);
@@ -299,6 +307,38 @@ public final class Layer
 		}
 	}
 
+	/** Level: with a bridge already counted. Up: above the ground, in local units. */
+	private void tile(int level, int sceneX, int sceneY, int up, int line, int fill, float width)
+	{
+		final float wx = sceneX * TILE, ex = wx + TILE, sy = sceneY * TILE, ny = sy + TILE;
+		final float[] sw = around[0], se = around[1], ne = around[2], nw = around[3];
+		sw[0] = wx; sw[1] = ground.height(level, sceneX, sceneY) - up;         sw[2] = sy;
+		se[0] = ex; se[1] = ground.height(level, sceneX + 1, sceneY) - up;     se[2] = sy;
+		ne[0] = ex; ne[1] = ground.height(level, sceneX + 1, sceneY + 1) - up; ne[2] = ny;
+		nw[0] = wx; nw[1] = ground.height(level, sceneX, sceneY + 1) - up;     nw[2] = ny;
+		if (fill >>> 24 > Network.INVISIBLE)
+		{
+			pieces.fill(sw, se, nw, ne, fill);
+		}
+		if (line >>> 24 > Network.INVISIBLE && width > 0)
+		{
+			final float half = width / 2;
+			segment(sw, se, nw, ne, half, half, half, line);
+			segment(se, ne, sw, nw, half, half, half, line);
+			segment(ne, nw, se, sw, half, half, half, line);
+			segment(nw, sw, ne, se, half, half, half, line);
+		}
+	}
+
+	/** A whole tile above the ground, such as on the table something lies on. */
+	void raised(int plane, int sceneX, int sceneY, int up, int line, int fill, float width)
+	{
+		if (ground.has(sceneX, sceneY) && Math.max(Math.abs((sceneX + 0.5f) * TILE - distanceX), Math.abs((sceneY + 0.5f) * TILE - distanceY)) - TILE / 2 <= distance)
+		{
+			tile(ground.level(plane, sceneX, sceneY), sceneX, sceneY, up, line, fill, width);
+		}
+	}
+
 	/** A closed line along tile corners, given in tiles; counterclockwise, one tile side after another. Parts off the map are left out. */
 	public void around(int plane, int[] cornerX, int[] cornerY, int count, int line, float width)
 	{
@@ -340,6 +380,30 @@ public final class Layer
 			}
 		}
 		onGround(around[wayPoints++], wayPlane, x, y);
+	}
+
+	/** On from the last point along the ground: with a point wherever a side of a tile is crossed, where the ground can bend. */
+	void wayTo(float x, float y)
+	{
+		final float fromX = around[wayPoints - 1][0], fromY = around[wayPoints - 1][2], dx = x - fromX, dy = y - fromY;
+		for (float at = next(fromX, fromY, dx, dy, 0); at < 0.9999f; at = next(fromX, fromY, dx, dy, at))
+		{
+			way(fromX + at * dx, fromY + at * dy);
+		}
+		way(x, y);
+	}
+
+	private static float next(float x, float y, float dx, float dy, float at)
+	{
+		return Math.min(next(x, dx, at), next(y, dy, at));
+	}
+
+	/** How much of the way it is to the next side, from this much on. */
+	private static float next(float from, float by, float at)
+	{
+		// A hair further, or the side it is on counts again
+		final double tile = (from + at * by) / TILE;
+		return by == 0 ? 1 : (float) ((by > 0 ? Math.floor(tile + 1e-3) + 1 : Math.ceil(tile - 1e-3) - 1) * TILE - from) / by;
 	}
 
 	void endWay(int line, float width)

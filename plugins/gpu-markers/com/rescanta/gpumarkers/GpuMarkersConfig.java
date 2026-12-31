@@ -189,10 +189,23 @@ public interface GpuMarkersConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "questHelper",
+		name = "Quest Helper",
+		description = "What the current step of a quest highlights in the scene, with its arrow, pictures and lines. Panels, interfaces and the world map"
+			+ " stay with the plugin, and so do a few quests that draw something special",
+		position = 15,
+		section = plugins
+	)
+	default boolean questHelper()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "shortestPath",
 		name = "Shortest Path",
 		description = "The route, its numbers and what to use on the way. The world map stays with the plugin, and so does the style with sprites",
-		position = 15,
+		position = 16,
 		section = plugins
 	)
 	default boolean shortestPath()
@@ -204,7 +217,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "belowCharacters",
 		name = "Improved Tile Indicators",
 		description = "Turns off its slow way to put marks below characters. Marks drawn here are below all characters",
-		position = 16,
+		position = 17,
 		section = plugins
 	)
 	default boolean belowCharacters()
@@ -216,7 +229,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "minimap",
 		name = "Minimap too",
 		description = "Also draws what these plugins show on the minimap. Whether they show it is still set in each of them",
-		position = 17,
+		position = 18,
 		section = plugins
 	)
 	default boolean minimap()
@@ -228,7 +241,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "wholeMinimap",
 		name = "Sharp minimap",
 		description = "The graphics card draws the whole minimap, in the resolution of the screen, in fixed and resizable modes",
-		position = 18
+		position = 19
 	)
 	default boolean wholeMinimap()
 	{
@@ -239,7 +252,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "minimapSteps",
 		name = "Classic minimap movement",
 		description = "The sharp minimap moves in steps of a quarter of a tile, as the game's own does, instead of smoothly",
-		position = 19
+		position = 20
 	)
 	default boolean minimapSteps()
 	{
@@ -253,7 +266,7 @@ public interface GpuMarkersConfig extends Config
 		name = "Line width",
 		description = "Times the width set in each plugin, in pixels of the screen: at 100% a 1.5 there is 1.5 pixels here."
 			+ " Without GPU Markers, Stretched Mode enlarges the lines too",
-		position = 20
+		position = 21
 	)
 	default int width()
 	{
@@ -266,7 +279,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "labelSize",
 		name = "Label size",
 		description = "100% is as large as RuneLite draws them",
-		position = 21
+		position = 22
 	)
 	default int labelSize()
 	{
@@ -279,7 +292,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "distance",
 		name = "Distance",
 		description = "How far from you marks are drawn. The whole map costs next to nothing. RuneLite itself stops at 32",
-		position = 22
+		position = 23
 	)
 	default int distance()
 	{
@@ -443,7 +456,7 @@ public interface GpuMarkersConfig extends Config
 		keyName = "fastCharacters",
 		name = "Faster players and NPCs",
 		description = "Prepares players and NPCs for the graphics card in less than half the time. They look exactly the same",
-		position = 29
+		position = 30
 	)
 	default boolean fastCharacters()
 	{

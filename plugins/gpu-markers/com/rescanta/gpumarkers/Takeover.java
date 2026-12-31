@@ -89,6 +89,18 @@ abstract class Takeover
 		return true;
 	}
 
+	/** An overlay of ours, there while the plugin's are put aside: for what we leave to the plugin's own code. Null for none. */
+	Overlay rest()
+	{
+		return null;
+	}
+
+	/** The same while its overlay on the minimap is put aside. */
+	Overlay mapRest()
+	{
+		return null;
+	}
+
 	/** Its settings changed, or it just started. */
 	void settings()
 	{

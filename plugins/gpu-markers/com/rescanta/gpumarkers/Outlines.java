@@ -1,5 +1,6 @@
 package com.rescanta.gpumarkers;
 
+import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -11,6 +12,7 @@ import net.runelite.api.Actor;
 import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.GroundObject;
+import net.runelite.api.ItemLayer;
 import net.runelite.api.Model;
 import net.runelite.api.Perspective;
 import net.runelite.api.Renderable;
@@ -31,15 +33,19 @@ public final class Outlines
 	static final int PASS = 16;
 	private static final int BOTH = 1 | 1 << PASS;
 
-	/** An outline, a hull, a clickbox or some of them. Colours are ARGB, widths pixels of the screen. */
+	/** An outline, a hull, a clickbox, an arrow, a picture or some of them. Colours are ARGB, widths pixels of the screen. */
 	public static final class Look
 	{
-		private int color, hullLine, hullFill, boxLine, boxFill, boxLineMouse, boxFillMouse;
+		private int color, hullLine, hullLineMouse, hullFill, boxLine, boxFill, boxLineMouse, boxFillMouse;
 		private float width, feather, hullWidth, boxWidth;
+		private int arrow;
+		private float arrowUp, pictureLeft, pictureTop;
+		private BufferedImage picture;
 
 		void reset()
 		{
-			color = hullLine = hullFill = boxLine = boxFill = boxLineMouse = boxFillMouse = 0;
+			color = hullLine = hullLineMouse = hullFill = boxLine = boxFill = boxLineMouse = boxFillMouse = arrow = 0;
+			picture = null;
 			width = feather = hullWidth = boxWidth = 0;
 		}
 
@@ -55,7 +61,14 @@ public final class Outlines
 		/** The shape without dents around it. */
 		public Look hull(int line, int fill, float width)
 		{
+			return hull(line, fill, width, line);
+		}
+
+		/** The other line is for the mouse on it. */
+		public Look hull(int line, int fill, float width, int lineMouse)
+		{
 			hullLine = line;
+			hullLineMouse = lineMouse;
 			hullFill = fill;
 			hullWidth = width;
 			return this;
@@ -70,6 +83,33 @@ public final class Outlines
 			boxLineMouse = lineMouse;
 			boxFillMouse = fillMouse;
 			return this;
+		}
+
+		/** An arrow pointing down, this much above its highest point; in pixels of the interface. */
+		public Look arrow(int argb, float up)
+		{
+			arrow = argb;
+			arrowUp = up;
+			return this;
+		}
+
+		/** A picture; where its left and its top are from the middle of what can be seen of it, in pixels of the interface. */
+		public Look picture(BufferedImage image, float left, float top)
+		{
+			picture = image;
+			pictureLeft = left;
+			pictureTop = top;
+			return this;
+		}
+
+		private boolean shapes()
+		{
+			return width > 0 || hullWidth > 0 || hullFill != 0 || boxLine != 0 || boxFill != 0;
+		}
+
+		private boolean signs()
+		{
+			return arrow != 0 || picture != null;
 		}
 	}
 
@@ -91,6 +131,9 @@ public final class Outlines
 	private float[] placed = new float[4096];
 	/** Hulls, above everything else. */
 	final Pieces above = new Pieces();
+	/** On the main map, all of them. */
+	final Signs signs = new Signs();
+	private Icons icons;
 	private WorldView view;
 	/** Of the boat whose things are being handed over, as in Part.place; null for the main map. */
 	private float[] boat;
@@ -105,8 +148,9 @@ public final class Outlines
 	}
 
 	/** Matrix: by columns, without the camera's place, as in camera.glsl. Size and mouse in the interface's pixels, from the scene's top left. */
-	void start(WorldView view, float[] matrix, float cameraX, float cameraY, float cameraZ, int width, int height, int mouseX, int mouseY)
+	void start(WorldView view, Icons icons, float[] matrix, float cameraX, float cameraY, float cameraZ, int width, int height, int mouseX, int mouseY)
 	{
+		this.icons = icons;
 		pixelX = 2f / width;
 		pixelY = 2f / height;
 		this.mouseX = mouseX * pixelX - 1;
@@ -117,6 +161,7 @@ public final class Outlines
 		this.cameraY = cameraY;
 		this.cameraZ = cameraZ;
 		above.clear();
+		signs.clear();
 		wanted.clear();
 		poolUsed = 0;
 		count = cornersUsed = trianglesUsed = 0;
@@ -132,7 +177,7 @@ public final class Outlines
 	/** How much was asked for and drawn. */
 	int asked()
 	{
-		return wanted.size() + count + above.count();
+		return wanted.size() + count + above.count() + signs.count();
 	}
 
 	/** A player or NPC, if the game draws it in this frame. */
@@ -184,12 +229,28 @@ public final class Outlines
 		if (look != null)
 		{
 			model(look, m, orient, x, y, z, false);
+			if (look.signs())
+			{
+				sighted = 0;
+				sight(m, orient, x, y, z);
+				signs(look);
+			}
 		}
 	}
 
-	/** Scenery, where ModelOutlineRenderer finds it. */
+	/** Scenery and things on the ground, where ModelOutlineRenderer finds them. */
 	public void object(TileObject o, Look look)
 	{
+		if (look.signs())
+		{
+			sighted = 0;
+			sight(o);
+			signs(look);
+		}
+		if (!look.shapes())
+		{
+			return;
+		}
 		final int x = o.getX(), y = o.getY(), z = o.getZ();
 		if (o instanceof GameObject)
 		{
@@ -209,6 +270,109 @@ public final class Outlines
 			final DecorativeObject d = (DecorativeObject) o;
 			pair(look, d.getRenderable(), x + d.getXOffset(), z, y + d.getYOffset(), d.getRenderable2(), x + d.getXOffset2(), z, y + d.getYOffset2());
 		}
+		else if (o instanceof ItemLayer)
+		{
+			final ItemLayer i = (ItemLayer) o;
+			final int up = z - i.getHeight();
+			model(look, i.getBottom(), 0, x, up, y, true);
+			model(look, i.getMiddle(), 0, x, up, y, true);
+			model(look, i.getTop(), 0, x, up, y, true);
+		}
+	}
+
+	/** Of all models looked at since it was set to 0: how many points the camera sees, the box around them from -1 to 1, and how deep they are. */
+	private int sighted;
+	private float leftmost, rightmost, lowest, highest;
+	private double deep;
+
+	private void sight(TileObject o)
+	{
+		final int x = o.getX(), y = o.getY(), z = o.getZ();
+		if (o instanceof GameObject)
+		{
+			sight(((GameObject) o).getRenderable(), ((GameObject) o).getModelOrientation(), x, z, y);
+		}
+		else if (o instanceof GroundObject)
+		{
+			sight(((GroundObject) o).getRenderable(), 0, x, z, y);
+		}
+		else if (o instanceof WallObject)
+		{
+			sight(((WallObject) o).getRenderable1(), 0, x, z, y);
+			sight(((WallObject) o).getRenderable2(), 0, x, z, y);
+		}
+		else if (o instanceof DecorativeObject)
+		{
+			final DecorativeObject d = (DecorativeObject) o;
+			sight(d.getRenderable(), 0, x + d.getXOffset(), z, y + d.getYOffset());
+			sight(d.getRenderable2(), 0, x + d.getXOffset2(), z, y + d.getYOffset2());
+		}
+	}
+
+	private void sight(Renderable r, int orient, int x, int y, int z)
+	{
+		final Model m = r == null ? null : r instanceof Model ? (Model) r : r.getModel();
+		if (m != null)
+		{
+			sight(m, orient, x, y - r.getAnimationHeightOffset(), z);
+		}
+	}
+
+	private void sight(Model m, int orient, int x, int y, int z)
+	{
+		final int vertices = m.getVerticesCount();
+		place(m, vertices, orient, x, y, z);
+		final float[] v = matrix, p = placed;
+		if (sighted == 0)
+		{
+			leftmost = lowest = Float.MAX_VALUE;
+			rightmost = highest = -Float.MAX_VALUE;
+			deep = 0;
+		}
+		for (int i = 0; i < vertices; i++)
+		{
+			if (flat(p, i, one, 0))
+			{
+				leftmost = Math.min(leftmost, one[0]);
+				rightmost = Math.max(rightmost, one[0]);
+				lowest = Math.min(lowest, one[1]);
+				highest = Math.max(highest, one[1]);
+				deep += v[3] * (p[i * 3] - cameraX) + v[7] * (p[i * 3 + 1] - cameraY) + v[11] * (p[i * 3 + 2] - cameraZ);
+				sighted++;
+			}
+		}
+	}
+
+	private void signs(Look look)
+	{
+		if (sighted == 0)
+		{
+			return;
+		}
+		// As far away as the thing itself, so that they fade with it
+		final float far = (float) (deep / sighted), middle = (leftmost + rightmost) / 2;
+		if (look.picture != null)
+		{
+			seenAt(middle, (lowest + highest) / 2, far, one);
+			signs.picture(one[0], one[1], one[2], icons.place(look.picture), look.pictureLeft, look.pictureTop);
+		}
+		if (look.arrow != 0)
+		{
+			seenAt(middle, highest, far, one);
+			signs.arrow(one[0], one[1], one[2], look.arrowUp, look.arrow);
+		}
+	}
+
+	private final float[] one = new float[3];
+
+	/** What the camera sees at this place of the screen, so far away. */
+	private void seenAt(float x, float y, float far, float[] to)
+	{
+		final float[] v = matrix;
+		final float right = far * x / (v[0] * v[0] + v[4] * v[4] + v[8] * v[8]), up = far * y / (v[1] * v[1] + v[5] * v[5] + v[9] * v[9]);
+		to[0] = cameraX + v[0] * right + v[1] * up + v[3] * far;
+		to[1] = cameraY + v[4] * right + v[5] * up + v[7] * far;
+		to[2] = cameraZ + v[8] * right + v[9] * up + v[11] * far;
 	}
 
 	/** Two halves of one wall or decoration share a mask bit when outline-only, avoiding a seam between them. */
@@ -685,7 +849,8 @@ public final class Outlines
 				above.fill(points[0], points[1], points[2], points[3], look.hullFill);
 			}
 		}
-		if (look.hullLine >>> 24 > Network.INVISIBLE && look.hullWidth > 0)
+		final int line = look.hullLineMouse != look.hullLine && mouseIn(n, at) ? look.hullLineMouse : look.hullLine;
+		if (line >>> 24 > Network.INVISIBLE && look.hullWidth > 0)
 		{
 			final float half = look.hullWidth / 2;
 			for (int i = 0; i < n; i++)
@@ -694,11 +859,29 @@ public final class Outlines
 				point(1, at == null ? (i + 1) % n : at[(i + 1) % n]);
 				point(2, at == null ? (i + n - 1) % n : at[(i + n - 1) % n]);
 				point(3, at == null ? (i + 2) % n : at[(i + 2) % n]);
-				above.half(points[0], points[1], points[2], points[3], true, half, half, half, look.hullLine);
-				above.half(points[0], points[1], points[2], points[3], false, half, half, half, look.hullLine);
+				above.half(points[0], points[1], points[2], points[3], true, half, half, half, line);
+				above.half(points[0], points[1], points[2], points[3], false, half, half, half, line);
 			}
 		}
 	}
+
+	/** On the same side of all lines around it. */
+	private boolean mouseIn(int n, int[] at)
+	{
+		for (int i = 0; i < n; i++)
+		{
+			final int j = (i + 1) % n;
+			flat(placed, at == null ? i : at[i], from, 0);
+			flat(placed, at == null ? j : at[j], to, 0);
+			if ((to[0] - from[0]) * (mouseY - from[1]) - (to[1] - from[1]) * (mouseX - from[0]) < 0)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private final float[] from = new float[2], to = new float[2];
 
 	private final float[][] points = new float[4][3];
 
@@ -1035,11 +1218,16 @@ public final class Outlines
 	/** Where the camera sees a point, from -1 to 1. False if it is not in front of it. */
 	private boolean flat(float[] from, int i, float[] to)
 	{
+		return flat(from, i, to, i * 2);
+	}
+
+	private boolean flat(float[] from, int i, float[] to, int at)
+	{
 		final float[] v = matrix;
 		final float dx = from[i * 3] - cameraX, dy = from[i * 3 + 1] - cameraY, dz = from[i * 3 + 2] - cameraZ;
 		final float w = v[3] * dx + v[7] * dy + v[11] * dz;
-		to[i * 2] = (v[0] * dx + v[4] * dy + v[8] * dz) / w;
-		to[i * 2 + 1] = (v[1] * dx + v[5] * dy + v[9] * dz) / w;
+		to[at] = (v[0] * dx + v[4] * dy + v[8] * dz) / w;
+		to[at + 1] = (v[1] * dx + v[5] * dy + v[9] * dz) / w;
 		return w >= 50;
 	}
 

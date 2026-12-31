@@ -37,7 +37,18 @@ public final class BoatBench implements MarkScene.Source
 	private final MarkScene scene;
 	private Ground ground;
 	private List<MarksBench.Character> characters = List.of();
-	/** 0 nothing, 1 tiles, 2 tiles, labels and outlines. */
+	/** Of another plugin: half see-through on the left, with a white line that goes up to the right. */
+	private static final BufferedImage SIGN = new BufferedImage(24, 20, BufferedImage.TYPE_INT_ARGB);
+
+	static
+	{
+		for (int i = 0; i < 24 * 20; i++)
+		{
+			SIGN.setRGB(i % 24, i / 24, Math.abs(i % 24 - (19 - i / 24)) < 2 ? 0xFFFFFFFF : i % 24 < 12 ? 0x80D02020 : 0xFFD02020);
+		}
+	}
+
+	/** 0 nothing, 1 tiles, 2 tiles, labels, pictures, arrows and outlines. */
 	private int what;
 
 	private BoatBench() throws Exception
@@ -75,6 +86,9 @@ public final class BoatBench implements MarkScene.Source
 		if (what == 2)
 		{
 			to.label(view.getPlane(), (x0 + wide / 2) * 128 + 64, (y0 + 2) * 128 + 64, boat ? "Deck" : "Sea", 0xFFFFFF);
+			// A picture and an arrow in the middle of a tile each, as Quest Helper has them
+			to.picture(view.getPlane(), (x0 + wide / 2) * 128 + 64, (y0 + high / 2) * 128 + 64, 0, SIGN);
+			to.pointer(view.getPlane(), (x0 + wide / 2) * 128 + 64, (y0 + high / 2 - 2) * 128 + 64, 30, boat ? 0xFFFF40FF : 0xFF00FFFF);
 		}
 	}
 

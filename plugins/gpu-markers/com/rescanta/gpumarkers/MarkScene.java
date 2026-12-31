@@ -60,6 +60,7 @@ public final class MarkScene implements SceneHook.Listener
 	private final Outlines outlines = new Outlines();
 	private MarkRenderer renderer;
 	private Letters letters;
+	private final Icons icons = new Icons();
 	private Ground ground;
 	private volatile boolean changed = true, decksChanged = true, settings = true;
 
@@ -208,7 +209,7 @@ public final class MarkScene implements SceneHook.Listener
 		}
 
 		source.prepare();
-		if (letters.overflowed())
+		if (letters.overflowed() | icons.overflowed())
 		{
 			changed();
 		}
@@ -230,7 +231,7 @@ public final class MarkScene implements SceneHook.Listener
 		parts.clear();
 		parts.add(renderer.main);
 		final Point mouse = client.getMouseCanvasPosition();
-		outlines.start(client.getTopLevelWorldView(), renderer.matrix(), cameraX, cameraY, cameraZ, width, height,
+		outlines.start(client.getTopLevelWorldView(), icons, renderer.matrix(), cameraX, cameraY, cameraZ, width, height,
 			mouse.getX() - client.getViewportXOffset() + more, mouse.getY() - client.getViewportYOffset() + more);
 		if (ground != null)
 		{
@@ -269,7 +270,7 @@ public final class MarkScene implements SceneHook.Listener
 		{
 			d.changed = false;
 			d.ground = Ground.of(view);
-			still.start(d.ground, view, letters, 0, 0, Float.MAX_VALUE);
+			still.start(d.ground, view, letters, icons, 0, 0, Float.MAX_VALUE);
 			source.still(still);
 			d.part.still(still);
 		}
@@ -316,7 +317,7 @@ public final class MarkScene implements SceneHook.Listener
 		final long start = System.nanoTime();
 		ground = source.ground();
 		// Everywhere on the map: the player moves on without a new bake
-		still.start(ground, client.getTopLevelWorldView(), letters, x, y, Float.MAX_VALUE);
+		still.start(ground, client.getTopLevelWorldView(), letters, icons, x, y, Float.MAX_VALUE);
 		if (ground != null)
 		{
 			source.still(still);
@@ -341,7 +342,7 @@ public final class MarkScene implements SceneHook.Listener
 			final Deck d = deck(scene);
 			if (d != null)
 			{
-				moving.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
+				moving.start(d.ground, d.view, letters, icons, 0, 0, Float.MAX_VALUE);
 				source.moving(moving);
 				d.part.moving(moving);
 				renderer.draw(d.part);
@@ -353,7 +354,7 @@ public final class MarkScene implements SceneHook.Listener
 			return;
 		}
 		final long start = System.nanoTime();
-		moving.start(ground, client.getTopLevelWorldView(), letters, x, y, distance);
+		moving.start(ground, client.getTopLevelWorldView(), letters, icons, x, y, distance);
 		source.moving(moving);
 		renderer.main.moving(moving);
 		moved = System.nanoTime() - start;
@@ -366,20 +367,20 @@ public final class MarkScene implements SceneHook.Listener
 		if (renderer != null && ground != null)
 		{
 			// If moving() wrapped the glyph atlas, re-bake still and moving labels before drawing so none render garbled
-			if (letters.overflowed())
+			if (letters.overflowed() | icons.overflowed())
 			{
 				bake();
-				moving.start(ground, client.getTopLevelWorldView(), letters, x, y, distance);
+				moving.start(ground, client.getTopLevelWorldView(), letters, icons, x, y, distance);
 				source.moving(moving);
 				renderer.main.moving(moving);
 				for (Deck d : decks.values())
 				{
 					if (d.seen == frame)
 					{
-						still.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
+						still.start(d.ground, d.view, letters, icons, 0, 0, Float.MAX_VALUE);
 						source.still(still);
 						d.part.still(still);
-						moving.start(d.ground, d.view, letters, 0, 0, Float.MAX_VALUE);
+						moving.start(d.ground, d.view, letters, icons, 0, 0, Float.MAX_VALUE);
 						source.moving(moving);
 						d.part.moving(moving);
 					}
@@ -389,7 +390,7 @@ public final class MarkScene implements SceneHook.Listener
 					}
 				}
 			}
-			renderer.ending(parts, outlines, letters, source.labelSize());
+			renderer.ending(parts, outlines, letters, icons, source.labelSize());
 			// Sailed away, or gone
 			for (final Iterator<Deck> i = decks.values().iterator(); i.hasNext(); )
 			{

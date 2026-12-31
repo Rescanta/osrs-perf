@@ -168,6 +168,7 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 				new Held(new FishingMarks(client, configManager.getConfig(FishingConfig.class))),
 				new Held(new SailingMarks(client)),
 				new Held(new ToaMarks(client)),
+				new Held(new QuestMarks(client, spriteManager)),
 				new Held(new BelowCharacters())
 			);
 		}
@@ -609,11 +610,27 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 			unmute(h);
 			h.mute = new Takeover.Mute(found[0], muted);
 		}
+		put(h.marks.rest(), !h.aside.isEmpty());
+		put(h.marks.mapRest(), h.map != null);
+	}
+
+	private void put(Overlay ours, boolean there)
+	{
+		if (ours != null && there)
+		{
+			overlayManager.add(ours);
+		}
+		else if (ours != null)
+		{
+			overlayManager.remove(ours);
+		}
 	}
 
 	private void giveBack(Held h)
 	{
 		final boolean was = h.on;
+		put(h.marks.rest(), false);
+		put(h.marks.mapRest(), false);
 		if (active(h.marks.plugin) != null)
 		{
 			if (h.map != null)

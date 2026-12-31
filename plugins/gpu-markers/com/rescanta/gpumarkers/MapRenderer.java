@@ -173,7 +173,7 @@ final class MapRenderer
 	private final Batch symbols = new Batch(true, 2, 4, 2), icons = new Batch(true, 2, 4, 2), boats = new Batch(true, 2, 4, 2, 1);
 	private final Batch tiles = new Batch(false, 2, COLOUR);
 	private final Batch stillLines = new Batch(true, 4, COLOUR), lines = new Batch(true, 4, COLOUR);
-	private final Batch dots = new Batch(true, 3, COLOUR), signs = new Batch(true, 4), words = new Batch(true, 2, 4, 2, COLOUR);
+	private final Batch dots = new Batch(true, 3, COLOUR), signs = new Batch(true, 4, COLOUR), words = new Batch(true, 2, 4, 2, COLOUR);
 	private final int empty = glGenVertexArrays();
 	private final int colours = glGenTextures(), pictures = glGenTextures(), letters = glGenTextures(), boatPictures = glGenTextures();
 	private int picturesRoom, picturesThere, boatPicturesThere, first;

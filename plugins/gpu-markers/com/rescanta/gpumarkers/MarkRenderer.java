@@ -99,7 +99,7 @@ public final class MarkRenderer
 		}
 	}
 
-	/** For labels.vert: records of Letters. */
+	/** For labels.vert: records of Letters or Signs. */
 	private static Batch labelBatch()
 	{
 		return new Batch(Letters.SIZE, 3, 4, 2, 1);
@@ -109,7 +109,7 @@ public final class MarkRenderer
 	final class Part
 	{
 		private final Batch still = new Batch(Pieces.SIZE, 3, 3, 3, 3, 3), moving = new Batch(Pieces.SIZE, 3, 3, 3, 3, 3);
-		private final Batch stillLabels = labelBatch(), movingLabels = labelBatch();
+		private final Batch stillLabels = labelBatch(), movingLabels = labelBatch(), stillSigns = labelBatch(), movingSigns = labelBatch();
 		private final float[] matrix = new float[16];
 		private float cameraX, cameraY, cameraZ;
 
@@ -117,12 +117,14 @@ public final class MarkRenderer
 		{
 			still.upload(layer.pieces.finished(), layer.pieces.count(), GL_STATIC_DRAW);
 			stillLabels.upload(layer.labels(), layer.labelCount(), GL_STATIC_DRAW);
+			stillSigns.upload(layer.signs.finished(), layer.signs.count(), GL_STATIC_DRAW);
 		}
 
 		void moving(Layer layer)
 		{
 			moving.upload(layer.pieces.finished(), layer.pieces.count(), GL_STREAM_DRAW);
 			movingLabels.upload(layer.labels(), layer.labelCount(), GL_STREAM_DRAW);
+			movingSigns.upload(layer.signs.finished(), layer.signs.count(), GL_STREAM_DRAW);
 		}
 
 		private int marks()
@@ -132,12 +134,17 @@ public final class MarkRenderer
 
 		boolean empty()
 		{
-			return marks() + labels() == 0;
+			return marks() + labels() + signs() == 0;
 		}
 
 		private int labels()
 		{
 			return stillLabels.count + movingLabels.count;
+		}
+
+		private int signs()
+		{
+			return stillSigns.count + movingSigns.count;
 		}
 
 		private void draw()
@@ -175,6 +182,8 @@ public final class MarkRenderer
 			moving.free();
 			stillLabels.free();
 			movingLabels.free();
+			stillSigns.free();
+			movingSigns.free();
 		}
 	}
 
@@ -240,6 +249,11 @@ public final class MarkRenderer
 	private final float colorBlindIntensity;
 	private final boolean water;
 	private final Program marks, words;
+	/** Only once there are some. */
+	private Program signs;
+	private Batch signsAbove;
+	private int icons, uSignSize, uSignScale;
+	private Icons inIcons;
 	private int uFirst, uPart, waterTexture, waterFirst, waterWide;
 	private float[] lastWater;
 	private OutlineRenderer outlines;
@@ -449,17 +463,18 @@ public final class MarkRenderer
 	}
 
 	/** Draws water-surface marks, outlines/hulls, and labels in a single GL state bracket. */
-	void ending(List<Part> parts, Outlines from, Letters letters, float size)
+	void ending(List<Part> parts, Outlines from, Letters letters, Icons pictures, float size)
 	{
 		above.upload(from.above.finished(), from.above.count(), GL_STREAM_DRAW);
 		final boolean doWater = water && main.marks() > 0;
 		final boolean doOutlines = from.count() > 0 || above.count > 0;
-		int labelCount = 0;
+		int labelCount = 0, signCount = from.signs.count();
 		for (int i = 0; i < parts.size(); i++)
 		{
 			labelCount += parts.get(i).labels();
+			signCount += parts.get(i).signs();
 		}
-		if (!doWater && !doOutlines && labelCount == 0)
+		if (!doWater && !doOutlines && labelCount == 0 && signCount == 0)
 		{
 			return;
 		}
@@ -506,6 +521,10 @@ public final class MarkRenderer
 					outlines.draw(from, viewport);
 				}
 			}
+			if (signCount > 0)
+			{
+				signs(parts, from.signs, pictures, size);
+			}
 			if (labelCount > 0)
 			{
 				final int prevUnit = glGetInteger(GL_ACTIVE_TEXTURE);
@@ -533,6 +552,63 @@ public final class MarkRenderer
 		{
 			end(before);
 		}
+	}
+
+	private void signs(List<Part> parts, Signs above, Icons pictures, float size)
+	{
+		if (signs == null)
+		{
+			signs = new Program("labels", "signs");
+			uSignSize = signs.uniform("size");
+			uSignScale = signs.uniform("scale");
+			glUseProgram(signs.id);
+			glUniform1i(signs.uniform("letters"), UNIT);
+			signsAbove = labelBatch();
+			icons = glGenTextures();
+		}
+		signsAbove.upload(above.finished(), above.count(), GL_STREAM_DRAW);
+		final int prevUnit = glGetInteger(GL_ACTIVE_TEXTURE);
+		glActiveTexture(GL_TEXTURE0 + UNIT);
+		glBindTexture(GL_TEXTURE_2D, icons);
+		// Always asked: that makes it no longer new
+		final boolean fresh = pictures.fresh() | inIcons != pictures;
+		if (fresh && pictures.pixels() != null)
+		{
+			inIcons = pictures;
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Icons.SIDE, Icons.SIDE, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pictures.pixels());
+		}
+		for (int i = 0; i < parts.size(); i++)
+		{
+			final Part part = parts.get(i);
+			if (part.signs() > 0)
+			{
+				use(signs, part, size);
+				part.stillSigns.draw(4, GL_TRIANGLE_STRIP);
+				part.movingSigns.draw(4, GL_TRIANGLE_STRIP);
+			}
+		}
+		if (signsAbove.count > 0)
+		{
+			// Around the player's reach, marks fade out. Characters do not
+			final float far = reachFar;
+			reachFar = 1e6f;
+			use(signs, main, size);
+			reachFar = far;
+			signsAbove.draw(4, GL_TRIANGLE_STRIP);
+		}
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(prevUnit);
+	}
+
+	private void use(Program signs, Part part, float size)
+	{
+		signs.use(part);
+		glUniform2f(uSignSize, Icons.SIDE, Icons.SIDE);
+		glUniform1f(uSignScale, (float) viewport[3] / clientHeight * size);
 	}
 
 	private int begin()
@@ -584,6 +660,12 @@ public final class MarkRenderer
 		glDeleteTextures(waterTexture);
 		main.free();
 		above.free();
+		if (signs != null)
+		{
+			glDeleteProgram(signs.id);
+			glDeleteTextures(icons);
+			signsAbove.free();
+		}
 		if (outlines != null)
 		{
 			outlines.free();

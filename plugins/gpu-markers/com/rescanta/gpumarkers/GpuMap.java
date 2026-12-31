@@ -71,7 +71,11 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private static final int FREE = 10, STRAY = 150;
 	/** From the middle of the largest boat to its end, in tiles. */
 	private static final int BOAT = 7;
-	private static final float FLAG = 0, HINT = 1, WHITE = 2;
+	private static final float FLAG = 0, HINT = 1, WHITE = 2, COLOURED = 3;
+	/** Where the point of a coloured arrow at the edge is, in pixels of the interface. */
+	private static final int TOWARDS_AT = 73;
+	/** Of a line: how long its head is, and how wide to each side; its lines add half their width. */
+	private static final float HEAD = 5.5f, HEAD_WIDE = 2.5f;
 	/** The game's own ground moves by a quarter of a tile at a time. */
 	private static final int STEP = Perspective.LOCAL_TILE_SIZE / 4;
 
@@ -1007,10 +1011,23 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** The flag, or an arrow with its tip there and its direction on the screen. */
 	private void sign(float x, float y, float kind, double angle)
 	{
+		sign(x, y, kind, angle, -1);
+	}
+
+	private void sign(float x, float y, float kind, double angle, int argb)
+	{
 		signs.add(x);
 		signs.add(y);
 		signs.add(kind);
 		signs.add((float) angle);
+		signs.add(argb);
+	}
+
+	/** With its tip so many pixels from the middle, pointing away from it. */
+	private void edge(float dx, float dy, float away, int at, float kind, int argb)
+	{
+		final double part = at / away, a = yaw * Math.PI / 8192;
+		sign((float) (focusX + dx * part), (float) (focusY + dy * part), kind, Math.atan2(Math.cos(a) * dy - Math.sin(a) * dx, Math.cos(a) * dx + Math.sin(a) * dy), argb);
 	}
 
 	/** Blinks above what it points to, or at the edge of the map in its direction. */
@@ -1049,8 +1066,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		}
 		else if (away < ARROW_UNTIL)
 		{
-			final double part = ARROW_AT / away, a = yaw * Math.PI / 8192;
-			sign((float) (focusX + dx * part), (float) (focusY + dy * part), HINT, Math.atan2(Math.cos(a) * dy - Math.sin(a) * dx, Math.cos(a) * dx + Math.sin(a) * dy));
+			edge(dx, dy, away, ARROW_AT, HINT, -1);
 		}
 	}
 
@@ -1173,6 +1189,61 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		if (text != null && !text.isEmpty() && spot(at))
 		{
 			letters.put(words, spotX, spotY, text, rgb);
+		}
+	}
+
+	@Override
+	void way(LocalPoint from, LocalPoint to, int argb)
+	{
+		if (argb >>> 24 <= Network.INVISIBLE || !spot(from))
+		{
+			return;
+		}
+		final float x0 = spotX, y0 = spotY;
+		if (!spot(to))
+		{
+			return;
+		}
+		final float x1 = spotX, y1 = spotY, far = (float) Math.hypot(x1 - x0, y1 - y0);
+		MapSheet.line(lines, x0, y0, x1, y1, argb);
+		if (far > 0)
+		{
+			final float dx = (x1 - x0) / far / zoom, dy = (y1 - y0) / far / zoom;
+			final float bx = x1 - dx * HEAD, by = y1 - dy * HEAD;
+			// Close enough together to fill it
+			for (float side = -HEAD_WIDE; side <= HEAD_WIDE; side += HEAD_WIDE / 2)
+			{
+				MapSheet.line(lines, x1, y1, bx - dy * side, by + dx * side, argb);
+			}
+			MapSheet.line(lines, bx - dy * HEAD_WIDE, by + dx * HEAD_WIDE, bx + dy * HEAD_WIDE, by - dx * HEAD_WIDE, argb);
+		}
+	}
+
+	@Override
+	boolean reaches(LocalPoint at)
+	{
+		return spot(at) && Math.hypot(spotX - focusX, spotY - focusY) * zoom <= ARROW_FROM;
+	}
+
+	@Override
+	void arrow(LocalPoint at, int argb)
+	{
+		if (spot(at))
+		{
+			sign(spotX, spotY, COLOURED, -Math.PI / 2, argb);
+		}
+	}
+
+	@Override
+	void towards(LocalPoint at, int argb)
+	{
+		if (spot(at))
+		{
+			final float dx = spotX - focusX, dy = spotY - focusY, away = (float) Math.hypot(dx, dy) * zoom;
+			if (away > 0)
+			{
+				edge(dx, dy, away, TOWARDS_AT, COLOURED, argb);
+			}
 		}
 	}
 

@@ -1,8 +1,9 @@
 #version 330
 //MAP
-// The flag of the destination, the yellow arrow and the white one, as shapes: distances to their edges, below 0 inside
+// The flag of the destination, the yellow arrow, the white one and Quest Helper's, as shapes: distances to their edges, below 0 inside
 in vec2 p;
 flat in float arrow;
+flat in vec4 color;
 
 float segment(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0, 1)); }
 
@@ -12,12 +13,21 @@ float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {
   return all(greaterThan(side, vec3(0))) ? -d : d;
 }
 
+float bar(vec2 p, float from, float to, float wide) {
+  vec2 q = vec2(max(from - p.x, p.x - to), abs(p.y) - wide);
+  return length(max(q, 0)) + min(max(q.x, q.y), 0);
+}
+
 float covers(float d) { return clamp(.5 - d * max(scale, .5), 0, 1); }
 void over(inout vec4 below, vec3 color, float a) { below = vec4(color, 1) * a + below * (1 - a); }
 
 void main() {
   vec4 c = vec4(0);
-  if (arrow > 1) {
+  if (arrow > 2) {
+    over(c, vec3(0), covers(min(bar(p, -21, -5, 3), triangle(p, vec2(0), vec2(-11, 8), vec2(-11, -8)))));
+    over(c, color.rgb, covers(min(bar(p, -19.5, -6.5, 1.5), triangle(p, vec2(-2, 0), vec2(-9, 6), vec2(-9, -6)))));
+    c *= color.a;
+  } else if (arrow > 1) {
     vec2 q = abs(p - vec2(-6.6, 0)) - vec2(2.6, .55);
     float d = min(triangle(p, vec2(-.9, 0), vec2(-4.7, 3.6), vec2(-4.7, -3.6)), length(max(q, 0)) + min(max(q.x, q.y), 0));
     over(c, vec3(.02), .96 * covers(d - .9));
