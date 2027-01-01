@@ -20,7 +20,9 @@ import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import net.runelite.api.BufferProvider;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.Model;
 import net.runelite.api.Perspective;
@@ -54,6 +56,7 @@ public final class UnitTests
 		run("Takeover.Mute key-set updates", UnitTests::testTakeoverMute);
 		run("TilePainter zero/solid widths and fill", UnitTests::testTilePainter);
 		run("DetachedMap hides the game's logout button", UnitTests::testDetachedLogout);
+		run("GpuMap leaves the login screen intact after logout", UnitTests::testGpuMapLogout);
 		System.out.printf("UnitTests: %d passed, %d failed%n", passed, failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}
@@ -654,5 +657,105 @@ public final class UnitTests
 			restore.invoke(detached);
 			expect(!container.isHidden() && icon.isHidden() == buttonGone && stone.isHidden() == buttonGone, name + "all back when we stop");
 		}
+	}
+
+	// ---- 8. GpuMap logout / Compact Orbs interfaceDone() regression
+
+	private static void testGpuMapLogout() throws Exception
+	{
+		final int w = 16, h = 16;
+		final int[] pixels = new int[w * h];
+		final BufferProvider buffer = Bench.stand(BufferProvider.class, Map.of(
+			"getPixels", a -> pixels,
+			"getWidth", a -> w,
+			"getHeight", a -> h));
+		final GameState[] state = {GameState.LOGGED_IN};
+		final Client client = Bench.stand(Client.class, Map.of(
+			"getBufferProvider", a -> buffer,
+			"getGameState", a -> state[0]));
+
+		final Class<?> type = Class.forName("com.rescanta.gpumarkers.GpuMap");
+		final Constructor<?> ctor = type.getDeclaredConstructors()[0];
+		ctor.setAccessible(true);
+		final Object gpuMap = ctor.newInstance(client, null, null, null, null, null);
+		final Method interfaceDone = type.getMethod("interfaceDone");
+		interfaceDone.setAccessible(true);
+		final Method fading = type.getMethod("fading", int.class);
+		fading.setAccessible(true);
+		final Method loggedOut = type.getDeclaredMethod("loggedOut");
+		loggedOut.setAccessible(true);
+
+		// Simulate an active Compact Orbs probe frame where paintedApart() ran and finishApart() is due
+		final int[] rows = new int[h * 2];
+		for (int y = 0; y < h; y++)
+		{
+			rows[y * 2] = 2;
+			rows[y * 2 + 1] = w - 2;
+		}
+		GpuInside.set(gpuMap, "left", 0);
+		GpuInside.set(gpuMap, "top", 0);
+		GpuInside.set(gpuMap, "wide", w);
+		GpuInside.set(gpuMap, "high", h);
+		GpuInside.set(gpuMap, "rows", rows);
+		GpuInside.set(gpuMap, "over", new boolean[w * h]);
+		GpuInside.set(gpuMap, "apart", true);
+		GpuInside.set(gpuMap, "seen", true);
+		GpuInside.set(gpuMap, "finishing", true);
+		GpuInside.set(gpuMap, "placed", true);
+		GpuInside.set(gpuMap, "open", true);
+		GpuInside.set(gpuMap, "judged", true);
+
+		// On the logged-in frame itself, interfaceDone() clears the minimap hole once
+		Arrays.fill(pixels, 0xFF336699);
+		interfaceDone.invoke(gpuMap);
+		expect(pixels[8 * w + 8] == 0, "logged-in Compact Orbs frame should still clear the minimap circle");
+
+		// On a subsequent login-screen frame without paintedApart(), interfaceDone() must not touch BufferProvider
+		state[0] = GameState.LOGIN_SCREEN;
+		Arrays.fill(pixels, 0xFF123456);
+		interfaceDone.invoke(gpuMap);
+		for (int i = 0; i < pixels.length; i++)
+		{
+			expect(pixels[i] == 0xFF123456, "login screen pixel " + i + " was cleared: 0x" + Integer.toHexString(pixels[i]));
+		}
+
+		// fading() while logged out must leave the overlay colour untouched even if renderer/open were still set
+		GpuInside.set(gpuMap, "renderer", new org.objenesis.ObjenesisStd().newInstance(Class.forName("com.rescanta.gpumarkers.MapRenderer")));
+		expect((int) fading.invoke(gpuMap, 0x80112233) == 0x80112233, "fading() on login screen should return colour untouched");
+
+		// loggedOut() clears frame state and restores any spared widget
+		final Widget spared = hideable(true);
+		GpuInside.set(gpuMap, "hidden", spared);
+		GpuInside.set(gpuMap, "apart", true);
+		GpuInside.set(gpuMap, "finishing", true);
+		GpuInside.set(gpuMap, "open", true);
+		loggedOut.invoke(gpuMap);
+		expect(!spared.isHidden(), "loggedOut() should unhide any spared widget");
+		Arrays.fill(pixels, 0xFF654321);
+		interfaceDone.invoke(gpuMap);
+		for (int i = 0; i < pixels.length; i++)
+		{
+			expect(pixels[i] == 0xFF654321, "pixel " + i + " changed after loggedOut(): 0x" + Integer.toHexString(pixels[i]));
+		}
+
+		// DetachedMap.loggedOut() drops active state and old widget references without reading varbits
+		final Class<?> detachedType = Class.forName("com.rescanta.gpumarkers.DetachedMap");
+		final Constructor<?> detachedCtor = detachedType.getDeclaredConstructors()[0];
+		detachedCtor.setAccessible(true);
+		final Object detached = detachedCtor.newInstance(client, null, null, null, (Predicate<Widget>) widget -> false);
+		final Method detachedLoggedOut = detachedType.getDeclaredMethod("loggedOut");
+		detachedLoggedOut.setAccessible(true);
+		final Method isActive = detachedType.getDeclaredMethod("isActive");
+		isActive.setAccessible(true);
+		final Method destroy = detachedType.getDeclaredMethod("destroy");
+		destroy.setAccessible(true);
+		GpuInside.set(detached, "enabled", true);
+		GpuInside.set(detached, "active", true);
+		GpuInside.set(detached, "minimap", hideable(false));
+		GpuInside.set(detached, "hidVanilla", hideable(true));
+		expect((boolean) isActive.invoke(detached), "DetachedMap should report active before logout");
+		detachedLoggedOut.invoke(detached);
+		expect(!(boolean) isActive.invoke(detached), "DetachedMap should be inactive after loggedOut()");
+		destroy.invoke(detached);
 	}
 }

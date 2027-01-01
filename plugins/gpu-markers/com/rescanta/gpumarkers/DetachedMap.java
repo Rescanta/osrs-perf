@@ -186,6 +186,26 @@ final class DetachedMap
 		detachWidgets();
 	}
 
+	/** Drops session state on logout without touching varbits or old widgets. */
+	void loggedOut()
+	{
+		active = false;
+		lastVisible = false;
+		lastX = Integer.MIN_VALUE;
+		lastY = Integer.MIN_VALUE;
+		lastParentX = Integer.MIN_VALUE;
+		lastParentY = Integer.MIN_VALUE;
+		lastLogoutSprite = -2;
+		lastLogoutStoneSprite = -2;
+		lastLogoutOpacity = -1;
+		hidVanilla = hidLogoutStone = hidLogoutIcon = null;
+		parent = compass = compassMenu = logoutStone = logoutIcon = minimap = null;
+		for (int i = 0; i < noClick.length; i++)
+		{
+			noClick[i] = null;
+		}
+	}
+
 	private boolean shouldShow()
 	{
 		if (!enabled || !client.isResized() || client.getGameState() != GameState.LOGGED_IN)

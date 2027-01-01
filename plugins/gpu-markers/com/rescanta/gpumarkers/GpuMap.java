@@ -12,6 +12,7 @@ import java.util.concurrent.Executor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.BufferProvider;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.HintArrowType;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
@@ -155,8 +156,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	private int framebuffer;
 	/** The colour of the game's fade that is in the picture of the scene; with 117 HD, that is to go into it. */
 	private int fade;
-	/** It is the map of Compact Orbs. */
-	private boolean apart;
+	/** It is the map of Compact Orbs, and its turn came in this frame and is not finished yet. */
+	private boolean apart, finishing;
 	/** It is our own detached minimap in VIEWPORT_TRACKER_FRONT. */
 	private boolean own;
 	private DetachedMap detached;
@@ -237,7 +238,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			final Widget map = detached.minimapWidget();
 			final boolean wasOwn = own;
 			own = true;
-			apart = false;
+			apart = finishing = false;
 			if (!wasOwn)
 			{
 				inScene = false;
@@ -263,7 +264,17 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	void stop()
 	{
 		showAgain();
-		placed = seen = open = inScene = judged = dark = looked = look = own = false;
+		placed = seen = open = inScene = judged = dark = wasDark = looked = look = apart = finishing = own = started = false;
+		fade = 0;
+		checkAgain = true;
+		over = new boolean[0];
+	}
+
+	/** No scene any more: login screen or before. */
+	void loggedOut()
+	{
+		stop();
+		forget();
 	}
 
 	/** Settings of the GPU plugin. */
@@ -301,7 +312,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** Whether the marks of this frame are on it, and must not be painted by somebody else. */
 	boolean open()
 	{
-		if (apart && seen && hidden == null)
+		if (apart && finishing && hidden == null)
 		{
 			judge(client.getBufferProvider());
 		}
@@ -313,10 +324,9 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public void newContext()
 	{
-		showAgain();
+		stop();
 		renderer = null;
 		settings = true;
-		placed = seen = open = inScene = judged = dark = looked = look = own = false;
 		forget();
 	}
 
@@ -356,18 +366,18 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public void sceneStarted(Scene scene, float cameraX, float cameraY, float cameraZ, float pitch, float yaw, int minLevel, int level, int maxLevel)
 	{
-		started = true;
-		fade = 0;
 		if (!enabled || broken || off)
 		{
-			showAgain();
 			if (!enabled && renderer != null)
 			{
 				free();
 				settings = true;
 				forget();
 			}
-			placed = seen = open = inScene = judged = dark = looked = look = own = false;
+			else
+			{
+				stop();
+			}
 			return;
 		}
 		if (settings)
@@ -378,6 +388,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 			renderer = hook.hd() ? new MapRenderer(0, 0) : new MapRenderer(gpuConfig.colorBlindMode().ordinal(), gpuConfig.colorBlindIntensity());
 			forget();
 		}
+		started = true;
+		fade = 0;
 		final Widget map = mapWidget();
 		final boolean nowOwn = detached != null && detached.isActive();
 		final boolean nowApart = !nowOwn && Minimap.isApart(map);
@@ -386,7 +398,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 		own = nowOwn;
 		apart = nowApart;
 		wasDark = dark;
-		seen = open = inScene = judged = dark = false;
+		seen = open = inScene = judged = dark = finishing = false;
 		final boolean same = placed && painted == client.getTopLevelWorldView().getScene();
 		looked &= same && apart;
 		// While a menu is open over Compact Orbs, defer probing so we never punch through it
@@ -442,8 +454,9 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public void interfaceDone()
 	{
-		if (apart && seen)
+		if (apart && finishing)
 		{
+			finishing = false;
 			try
 			{
 				finishApart(client.getBufferProvider());
@@ -464,7 +477,8 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public int fading(int colour)
 	{
-		if (renderer == null || !open)
+		final GameState game = client.getGameState();
+		if (renderer == null || !open || game != null && game.getState() < GameState.LOADING.getState())
 		{
 			return colour;
 		}
@@ -495,8 +509,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	@Override
 	public void failed(Throwable t)
 	{
-		showAgain();
-		open = placed = false;
+		stop();
 		broken = true;
 		source.mapFailed(t);
 	}
@@ -504,8 +517,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** While the OpenGL context is still there. */
 	void free()
 	{
-		showAgain();
-		placed = seen = open = inScene = judged = dark = looked = look = own = false;
+		stop();
 		if (renderer != null)
 		{
 			renderer.free();
@@ -549,7 +561,7 @@ final class GpuMap extends MapPainter implements SceneHook.Listener
 	/** The map of Compact Orbs is about to be painted, and all that lies on it. */
 	private void paintedApart(Graphics2D graphics)
 	{
-		seen = true;
+		seen = finishing = true;
 		font = graphics.getFont();
 		final Widget map = showAgain();
 		final boolean spared = map != null;

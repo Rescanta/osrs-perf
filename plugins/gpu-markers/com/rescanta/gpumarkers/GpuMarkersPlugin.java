@@ -336,6 +336,17 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
+		if (event.getGameState().getState() < GameState.LOADING.getState())
+		{
+			if (gpuMap != null)
+			{
+				gpuMap.loggedOut();
+			}
+			if (detachedMap != null)
+			{
+				detachedMap.loggedOut();
+			}
+		}
 		clientThread.invokeLater(this::reload);
 	}
 
@@ -465,6 +476,14 @@ public class GpuMarkersPlugin extends Plugin implements MarkScene.Source, GpuMap
 				{
 					overlayManager.remove(gpuMap.hole);
 					overlayManager.remove(gpuMap.below);
+					if (client.isClientThread())
+					{
+						gpuMap.stop();
+					}
+					else
+					{
+						clientThread.invokeLater(gpuMap::stop);
+					}
 				}
 			}
 		}
