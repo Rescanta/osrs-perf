@@ -4,6 +4,7 @@ import com.rescanta.fastmarkers.TilePainter;
 import com.rescanta.gpumarkers.MapMarks;
 import com.rescanta.gpumarkers.Mark;
 import com.rescanta.gpumarkers.Minimap;
+import com.rescanta.gpumarkers.Outlines;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -20,13 +21,17 @@ import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import net.runelite.api.AABB;
 import net.runelite.api.BufferProvider;
 import net.runelite.api.Client;
+import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.IndexedObjectSet;
 import net.runelite.api.Model;
+import net.runelite.api.NPC;
 import net.runelite.api.Perspective;
 import net.runelite.api.Projection;
+import net.runelite.api.Renderable;
 import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
@@ -57,6 +62,7 @@ public final class UnitTests
 		run("TilePainter zero/solid widths and fill", UnitTests::testTilePainter);
 		run("DetachedMap hides the game's logout button", UnitTests::testDetachedLogout);
 		run("GpuMap leaves the login screen intact after logout", UnitTests::testGpuMapLogout);
+		run("Outlines draws around hidden characters and survives a missing model", UnitTests::testHiddenOutlines);
 		System.out.printf("UnitTests: %d passed, %d failed%n", passed, failed);
 		System.exit(failed == 0 ? 0 : 1);
 	}
@@ -757,5 +763,92 @@ public final class UnitTests
 		detachedLoggedOut.invoke(detached);
 		expect(!(boolean) isActive.invoke(detached), "DetachedMap should be inactive after loggedOut()");
 		destroy.invoke(detached);
+	}
+
+	/** What Outlines holds for the graphics card: how many characters, and their corners. */
+	private static int[] outlined(Object outlines) throws Exception
+	{
+		final IntBuffer corners = (IntBuffer) GpuInside.get(outlines, "directCorners");
+		final int used = (int) GpuInside.get(outlines, "cornersUsed");
+		final int[] all = new int[used + 1];
+		all[0] = (int) GpuInside.get(outlines, "count");
+		for (int i = 0; i < used; i++)
+		{
+			all[i + 1] = corners.get(i);
+		}
+		return all;
+	}
+
+	/** A thrall that Entity Hider hides keeps its outline, as with ModelOutlineRenderer; one that is drawn gets no second one. */
+	private static void testHiddenOutlines() throws Exception
+	{
+		final int floor = -300, turned = 512;
+		final WorldView view = Bench.stand(WorldView.class, Map.of("getTileHeight", a -> floor, "getTileSettings", a -> new byte[4][104][104],
+			"getSizeX", a -> 104, "getSizeY", a -> 104));
+		final Client client = Bench.stand(Client.class, Map.of("getWorldView", a -> view, "getTopLevelWorldView", a -> view));
+		final AABB around = Bench.stand(AABB.class, Map.of("getCenterY", a -> -50, "getExtremeX", a -> 30, "getExtremeY", a -> 50, "getExtremeZ", a -> 30));
+		final Map<String, Function<Object[], Object>> shape = new HashMap<>();
+		shape.put("getVerticesCount", a -> 4);
+		shape.put("getFaceCount", a -> 2);
+		shape.put("getVerticesX", a -> new float[]{-30, 30, 30, -30});
+		shape.put("getVerticesY", a -> new float[]{0, 0, -100, -100});
+		shape.put("getVerticesZ", a -> new float[]{-30, 30, 30, -30});
+		shape.put("getFaceIndices1", a -> new int[]{0, 0});
+		shape.put("getFaceIndices2", a -> new int[]{1, 2});
+		shape.put("getFaceIndices3", a -> new int[]{2, 3});
+		shape.put("getFaceColors3", a -> new int[2]);
+		shape.put("getAABB", a -> around);
+		final Model model = Bench.stand(Model.class, shape);
+		final int[] worked = {0};
+		final Function<LocalPoint, NPC> npc = at -> Bench.stand(NPC.class, Map.of("getLocalLocation", a -> at, "getFootprintSize", a -> 1,
+			"getCurrentOrientation", a -> turned, "getModel", a ->
+			{
+				worked[0]++;
+				return model;
+			}));
+		final LocalPoint at = new LocalPoint(6464, 6464, WorldView.TOPLEVEL);
+		final NPC thrall = npc.apply(at), behind = npc.apply(new LocalPoint(6464, 2000, WorldView.TOPLEVEL));
+
+		// The camera looks along z, 1000 in front of the thrall
+		final float[] matrix = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+		final Object o = Bench.make(Outlines.class.getName());
+		final Method start = Outlines.class.getDeclaredMethod("start", WorldView.class, Class.forName("com.rescanta.gpumarkers.Icons"), float[].class,
+			float.class, float.class, float.class, int.class, int.class, int.class, int.class);
+		final Method drawn = Outlines.class.getDeclaredMethod("character", Renderable.class, Model.class, int.class, int.class, int.class, int.class);
+		final Method missed = Outlines.class.getDeclaredMethod("missed", Client.class);
+		start.setAccessible(true);
+		drawn.setAccessible(true);
+		missed.setAccessible(true);
+		final Outlines outlines = (Outlines) o;
+		final Object[] frame = {view, null, matrix, 6464f, (float) floor, 5464f, 800, 600, 0, 0};
+
+		start.invoke(o, frame);
+		outlines.character(thrall).outline(0xFFFF0000, 2, 0);
+		drawn.invoke(o, thrall, model, turned, at.getX(), floor, at.getY());
+		missed.invoke(o, client);
+		final int[] shown = outlined(o);
+		expect(shown[0] == 1 && shown.length == 17, "a drawn one has one outline: " + Arrays.toString(shown));
+		expect(worked[0] == 0, "a drawn one's model is not asked for again");
+
+		start.invoke(o, frame);
+		outlines.character(thrall).outline(0xFFFF0000, 2, 0);
+		missed.invoke(o, client);
+		expect(Arrays.equals(shown, outlined(o)), "a hidden one has the same outline: " + Arrays.toString(outlined(o)));
+
+		worked[0] = 0;
+		start.invoke(o, frame);
+		outlines.character(behind).outline(0xFFFF0000, 2, 0);
+		missed.invoke(o, client);
+		expect(outlined(o)[0] == 0 && worked[0] == 0, "nothing is done for one behind the camera");
+
+		// The game threw for the obelisk's flame in Tombs of Amascut
+		final Renderable broken = Bench.stand(Renderable.class, Map.of("getModel", a ->
+		{
+			throw new NullPointerException();
+		}));
+		start.invoke(o, frame);
+		outlines.object(Bench.stand(GameObject.class, Map.of("getRenderable", a -> broken, "getX", a -> at.getX(), "getY", a -> at.getY(), "getZ", a -> floor)),
+			new Outlines.Look().outline(0xFFFF0000, 2, 0));
+		expect(outlined(o)[0] == 0, "an object without a model is left out");
 	}
 }

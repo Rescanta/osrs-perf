@@ -490,7 +490,7 @@ final class NpcMarks extends Takeover
 			return false;
 		}
 		final String name = n.getName();
-		if ((name == null || name.isEmpty() || name.equals("null")) && invisible(n.getModel()))
+		if ((name == null || name.isEmpty() || name.equals("null")) && invisible(Outlines.modelOf(n)))
 		{
 			return false;
 		}

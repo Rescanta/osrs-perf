@@ -366,6 +366,7 @@ public final class MarkScene implements SceneHook.Listener
 	{
 		if (renderer != null && ground != null)
 		{
+			outlines.missed(client);
 			// If moving() wrapped the glyph atlas, re-bake still and moving labels before drawing so none render garbled
 			if (letters.overflowed() | icons.overflowed())
 			{

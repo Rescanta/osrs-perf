@@ -138,6 +138,8 @@ final class Props
 		says.put("getWorldView", a -> place.view);
 		says.put("getComposition", a -> composition);
 		says.put("getTransformedComposition", a -> composition);
+		says.put("getFootprintSize", a -> size);
+		says.put("getModel", a -> small);
 		says.put("getLogicalHeight", a -> 60);
 		says.put("getMinimapLocation", a -> Perspective.localToMinimap(place.bench.client, at));
 		says.put("getConvexHull", a -> hull(small, at));
@@ -149,8 +151,13 @@ final class Props
 		return npc;
 	}
 
+	/** With -Dhidden=true as if Entity Hider hid them all: the marks on them have to stay the same. */
 	void handOver(MarkScene to)
 	{
+		if (Boolean.getBoolean("hidden"))
+		{
+			return;
+		}
 		for (Object[] c : characters)
 		{
 			final LocalPoint at = (LocalPoint) c[1];

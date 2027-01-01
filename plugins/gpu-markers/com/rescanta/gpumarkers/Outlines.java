@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import net.runelite.api.AABB;
 import net.runelite.api.Actor;
+import net.runelite.api.Client;
 import net.runelite.api.DecorativeObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.GroundObject;
@@ -41,9 +42,15 @@ public final class Outlines
 		private int arrow;
 		private float arrowUp, pictureLeft, pictureTop;
 		private BufferedImage picture;
+		/** The game handed the character over in this frame. */
+		private boolean met;
+		/** Where the character is, as in Outlines. */
+		private WorldView view;
+		private float[] boat;
 
 		void reset()
 		{
+			met = false;
 			color = hullLine = hullLineMouse = hullFill = boxLine = boxFill = boxLineMouse = boxFillMouse = arrow = 0;
 			picture = null;
 			width = feather = hullWidth = boxWidth = 0;
@@ -180,7 +187,7 @@ public final class Outlines
 		return wanted.size() + count + above.count() + signs.count();
 	}
 
-	/** A player or NPC, if the game draws it in this frame. */
+	/** A player or NPC, also one that another plugin hides. */
 	public Look character(Renderable character)
 	{
 		Look look = wanted.get(character);
@@ -200,6 +207,8 @@ public final class Outlines
 				look.reset();
 			}
 			poolUsed++;
+			look.view = view;
+			look.boat = boat;
 			wanted.put(character, look);
 		}
 		return look;
@@ -210,6 +219,82 @@ public final class Outlines
 	{
 		final LocalPoint at = character.getLocalLocation();
 		model(look, character, character.getCurrentOrientation(), at.getX(), height, at.getY(), true);
+	}
+
+	/**
+	 * After the game's characters: those asked for that it did not hand over. Another plugin hides them (Entity Hider), or they are
+	 * out of view. ModelOutlineRenderer draws around hidden ones too.
+	 */
+	void missed(Client client)
+	{
+		final WorldView before = view;
+		final float[] boatBefore = boat;
+		for (Map.Entry<Renderable, Look> e : wanted.entrySet())
+		{
+			final Look look = e.getValue();
+			if (look.met || !(e.getKey() instanceof Actor))
+			{
+				continue;
+			}
+			final Actor a = (Actor) e.getKey();
+			final LocalPoint at = a.getLocalLocation();
+			if (at == null || look.view == null)
+			{
+				continue;
+			}
+			on(look.view, look.boat);
+			final int size = a.getFootprintSize(), height = Perspective.getFootprintTileHeight(client, at, look.view.getPlane(), size);
+			if (farOff(look, at.getX(), height, at.getY(), size))
+			{
+				continue;
+			}
+			final int orient = a.getCurrentOrientation();
+			if (look.signs())
+			{
+				sighted = 0;
+				sight(a, orient, at.getX(), height, at.getY());
+				signs(look);
+			}
+			if (look.shapes())
+			{
+				hidden(a, height, look);
+			}
+		}
+		on(before, boatBefore);
+	}
+
+	/** Not on the screen, by a box with much room for its model: working that out costs more than all the rest. */
+	private boolean farOff(Look look, int x, int y, int z, int size)
+	{
+		final int wide = (size + 2) * Perspective.LOCAL_TILE_SIZE, tall = (size + 3) * 2 * Perspective.LOCAL_TILE_SIZE;
+		for (int i = 0; i < 8; i++)
+		{
+			box[i * 3] = x + ((i & 1) * 2 - 1) * wide;
+			box[i * 3 + 1] = (i & 2) == 0 ? y - tall : y + Perspective.LOCAL_TILE_SIZE;
+			box[i * 3 + 2] = z + ((i >> 2) * 2 - 1) * wide;
+		}
+		ontoMap(box, 8);
+		return boxAway(look);
+	}
+
+	/**
+	 * Null if it has none right now. The game throws for an object whose animation is just changing, and the next frame is fine again:
+	 * no reason to give up on a plugin.
+	 */
+	static Model modelOf(Renderable r)
+	{
+		if (r == null || r instanceof Model)
+		{
+			return (Model) r;
+		}
+		try
+		{
+			return r.getModel();
+		}
+		catch (RuntimeException e)
+		{
+			return null;
+		}
 	}
 
 	public WorldView view()
@@ -228,6 +313,7 @@ public final class Outlines
 		final Look look = wanted.get(r);
 		if (look != null)
 		{
+			look.met = true;
 			model(look, m, orient, x, y, z, false);
 			if (look.signs())
 			{
@@ -311,7 +397,7 @@ public final class Outlines
 
 	private void sight(Renderable r, int orient, int x, int y, int z)
 	{
-		final Model m = r == null ? null : r instanceof Model ? (Model) r : r.getModel();
+		final Model m = modelOf(r);
 		if (m != null)
 		{
 			sight(m, orient, x, y - r.getAnimationHeightOffset(), z);
@@ -389,8 +475,8 @@ public final class Outlines
 			model(look, r2, 0, x2, y2, z2, true);
 			return;
 		}
-		final Model m1 = r1 instanceof Model ? (Model) r1 : r1.getModel();
-		final Model m2 = r2 instanceof Model ? (Model) r2 : r2.getModel();
+		final Model m1 = modelOf(r1);
+		final Model m2 = modelOf(r2);
 		if (m1 == null || m1.getVerticesCount() == 0)
 		{
 			model(look, r2, 0, x2, y2, z2, true);
@@ -505,7 +591,7 @@ public final class Outlines
 
 	private void model(Look look, Renderable r, int orient, int x, int y, int z, boolean preCull)
 	{
-		final Model m = r == null ? null : r instanceof Model ? (Model) r : r.getModel();
+		final Model m = modelOf(r);
 		if (m != null)
 		{
 			model(look, m, orient, x, y - r.getAnimationHeightOffset(), z, preCull);
